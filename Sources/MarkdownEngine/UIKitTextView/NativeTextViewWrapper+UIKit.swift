@@ -44,8 +44,9 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         NativeTextViewCoordinator(parent: self)
     }
 
-    public func makeUIView(context: Context) -> NativeTextView {
+    public func makeUIView(context: Context) -> NativeTextViewHost {
         let textView = NativeTextView()
+        let host = NativeTextViewHost(textView: textView)
         let coordinator = context.coordinator
         textView.delegate = coordinator
         textView.backgroundColor = .clear
@@ -55,30 +56,29 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         textView.adjustsFontForContentSizeCategory = false
         textView.dataDetectorTypes = []
         textView.smartDashesType = .no
-        textView.smartQuotesType = .no
         textView.smartInsertDeleteType = .no
         textView.accessibilityIdentifier = "MarkdownEditor"
         textView.onFocusChange = { [weak coordinator] focused in coordinator?.reportFocusChange(focused) }
+        coordinator.host = host
         coordinator.installTapRecognizer(on: textView)
         coordinator.apply(parent: self, to: textView, forceRebuild: true)
         configureTextView?(textView)
-        return textView
+        return host
     }
 
-    public func updateUIView(_ textView: NativeTextView, context: Context) {
-        context.coordinator.apply(parent: self, to: textView, forceRebuild: false)
+    public func updateUIView(_ host: NativeTextViewHost, context: Context) {
+        context.coordinator.apply(parent: self, to: host.textView, forceRebuild: false)
     }
 
-    public func sizeThatFits(_ proposal: ProposedViewSize, uiView: NativeTextView, context: Context) -> CGSize? {
+    public func sizeThatFits(_ proposal: ProposedViewSize, uiView host: NativeTextViewHost, context: Context) -> CGSize? {
         guard configuration.heightBehavior == .fitsContent else { return nil }
-        let width = proposal.width ?? uiView.bounds.width
+        let width = proposal.width ?? host.bounds.width
         guard width > 0, width.isFinite else { return nil }
-        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: ceil(size.height))
+        return CGSize(width: width, height: host.fittingHeight(for: width))
     }
 
-    public static func dismantleUIView(_ textView: NativeTextView, coordinator: NativeTextViewCoordinator) {
-        coordinator.flushBinding(from: textView)
+    public static func dismantleUIView(_ host: NativeTextViewHost, coordinator: NativeTextViewCoordinator) {
+        coordinator.flushBinding(from: host.textView)
     }
 }
 #endif

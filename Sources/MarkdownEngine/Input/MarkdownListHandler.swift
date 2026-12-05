@@ -35,7 +35,18 @@ struct MarkdownLists {
         }
 
         guard textView.shouldChangeText(in: safeRange, replacementString: string) else { return }
+        #if os(iOS)
+        let selection = textView.selectedRange
+        #endif
         (textView.textStorage as NSTextStorage?)?.replaceCharacters(in: safeRange, with: string)
+        #if os(iOS)
+        let insertedLength = (string as NSString).length
+        if selection.location >= NSMaxRange(safeRange) {
+            textView.selectedRange = NSRange(location: selection.location - safeRange.length + insertedLength, length: selection.length)
+        } else if selection.location >= safeRange.location {
+            textView.selectedRange = NSRange(location: safeRange.location + insertedLength, length: 0)
+        }
+        #endif
         textView.didChangeText()
     }
 

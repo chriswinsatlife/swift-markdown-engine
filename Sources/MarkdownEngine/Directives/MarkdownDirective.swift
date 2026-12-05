@@ -79,7 +79,7 @@ public struct DirectiveFontTransform {
     public func apply(to font: NSFont, manager: NSFontManager = .shared) -> NSFont {
         var result = font
         if let familyName {
-            result = NSFont(name: familyName, size: result.pointSize) ?? result
+            result = NSFont.named(familyName, size: result.pointSize) ?? result
         }
         switch size {
         case .absolute(let points): result = manager.convert(result, toSize: points)

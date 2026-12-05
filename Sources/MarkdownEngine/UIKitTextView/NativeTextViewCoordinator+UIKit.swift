@@ -55,6 +55,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
     var previousSelectedRange: NSRange?
 
     private var lastFocusRequest: Bool?
+    weak var host: NativeTextViewHost?
 
     init(parent: NativeTextViewWrapper) {
         self.parent = parent
@@ -70,7 +71,16 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         fontSize = parent.fontSize
         textView.configuration = configuration
         textView.isEditable = parent.isEditable
-        textView.isScrollEnabled = configuration.heightBehavior == .scrolls
+        let spelling = configuration.spellChecking
+        let autocorrection: UITextAutocorrectionType = spelling.automaticSpellingCorrection ? .yes : .no
+        if textView.autocorrectionType != autocorrection { textView.autocorrectionType = autocorrection }
+        let spellChecking: UITextSpellCheckingType = spelling.continuousSpellChecking ? .yes : .no
+        if textView.spellCheckingType != spellChecking { textView.spellCheckingType = spellChecking }
+        let prediction: UITextInlinePredictionType = spelling.automaticSpellingCorrection ? .default : .no
+        if textView.inlinePredictionType != prediction { textView.inlinePredictionType = prediction }
+        let quotes: UITextSmartQuotesType = spelling.automaticQuoteSubstitution ? .default : .no
+        if textView.smartQuotesType != quotes { textView.smartQuotesType = quotes }
+        host?.fitsContent = configuration.heightBehavior == .fitsContent
         textView.textContainerInset = UIEdgeInsets(
             top: configuration.textInsets.vertical,
             left: configuration.textInsets.horizontal,
@@ -88,8 +98,10 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         documentId = parent.documentId
         if forceRebuild || documentChanged || styleChanged {
             rebuildTextStorageAndStyle(textView, from: parent.text)
-        } else if parent.text != lastSyncedText, parent.text != lastComputedStorage, textView.markedTextRange == nil {
+            host?.documentDidReload()
+        } else if !Self.sameCharacters(parent.text, lastSyncedText), !Self.sameCharacters(parent.text, lastComputedStorage), textView.markedTextRange == nil {
             rebuildTextStorageAndStyle(textView, from: parent.text, restoring: textView.selectedRange)
+            host?.documentDidReload()
         }
 
         if let isFocused = parent.isFocused?.wrappedValue, isFocused != lastFocusRequest {
@@ -104,6 +116,10 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         }
     }
 
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        host?.textViewDidScroll()
+    }
+
     func reportFocusChange(_ focused: Bool) {
         lastFocusRequest = focused
         guard let binding = parent.isFocused, binding.wrappedValue != focused else { return }
@@ -111,7 +127,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
     }
 
     func flushBinding(from textView: NativeTextView) {
-        guard lastComputedStorage != lastSyncedText else { return }
+        guard !Self.sameCharacters(lastComputedStorage, lastSyncedText) else { return }
         lastSyncedText = lastComputedStorage
         parent.text = lastComputedStorage
     }
@@ -635,11 +651,15 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         tv.invalidateIntrinsicContentSize()
     }
 
+    static func sameCharacters(_ first: String, _ second: String) -> Bool {
+        (first as NSString).isEqual(to: second)
+    }
+
     private func syncBinding(_ storage: String) {
-        guard storage != lastSyncedText else { return }
+        guard !Self.sameCharacters(storage, lastSyncedText) else { return }
         let target = documentId
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.documentId == target, storage == self.lastComputedStorage else { return }
+            guard let self, self.documentId == target, Self.sameCharacters(storage, self.lastComputedStorage) else { return }
             self.lastSyncedText = storage
             self.parent.text = storage
         }
