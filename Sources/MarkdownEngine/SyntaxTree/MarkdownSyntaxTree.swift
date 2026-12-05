@@ -14,6 +14,7 @@ public struct MarkdownSyntaxOptions: OptionSet, Sendable {
     public static let blockQuoteAlerts = MarkdownSyntaxOptions(rawValue: 64)
     public static let wikiLinks = MarkdownSyntaxOptions(rawValue: 128)
     public static let autolinkLiterals = MarkdownSyntaxOptions(rawValue: 256)
+    public static let singleTildeSubscript = MarkdownSyntaxOptions(rawValue: 512)
 
     public static let githubFlavored: MarkdownSyntaxOptions = [.tables, .footnotes, .strikethrough, .taskLists, .autolinkLiterals]
 }

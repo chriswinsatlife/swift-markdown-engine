@@ -526,7 +526,7 @@ extension MarkdownStyler {
                 } else {
                     appendPlain(range, font)   // renderer unavailable → keep raw `$…$`
                 }
-            case .link(let range, _, _, _, _),
+            case .link(let range, _, _, _, _, _),
                  .image(let range, _, _, _),
                  .wikiLink(let range, _, _, _),
                  .imageEmbed(let range, _, _):

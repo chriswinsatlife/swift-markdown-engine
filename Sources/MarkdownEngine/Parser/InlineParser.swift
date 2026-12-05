@@ -62,7 +62,7 @@ indirect enum InlineNode: Equatable {
     /// `*`/`_` emphasis. `markers` is `[openMarker, closeMarker]`.
     case emphasis(EmphasisKind, range: NSRange, markers: [NSRange], children: [InlineNode])
     /// `[text](url)`. `markers` is `[ "[", "]", "(", ")" ]`; text is recursively parsed.
-    case link(range: NSRange, textRange: NSRange, url: NSRange, markers: [NSRange], children: [InlineNode])
+    case link(range: NSRange, textRange: NSRange, url: NSRange, markers: [NSRange], children: [InlineNode], destination: String? = nil)
     /// `![alt](url)`. `markers` is `[ "![", "]", "(", ")" ]`. Alt is opaque.
     case image(range: NSRange, alt: NSRange, url: NSRange, markers: [NSRange])
     /// `[[Name|id]]`. `markers` is `[ "[[", "]]" ]`; `id` is nil when no `|`.
@@ -121,6 +121,11 @@ enum InlineParser {
     /// quadratic vs. linear differ by orders of magnitude rather than by 1.4x.
     static func parse(_ text: String, registry: ExtensionRegistry = .empty,
                       cost: inout InlineParseCost) -> [InlineNode] {
+        syntaxTreeInlines(text, registry: registry)
+    }
+
+    static func legacyParse(_ text: String, registry: ExtensionRegistry = .empty,
+                            cost: inout InlineParseCost) -> [InlineNode] {
         let ns = text as NSString
         let len = ns.length
         guard len > 0 else { return [] }
@@ -148,7 +153,7 @@ enum InlineParser {
 
     // MARK: - Span model
 
-    private enum Span {
+    enum Span {
         case code(range: NSRange, content: NSRange)
         case emphasis(kind: EmphasisKind, range: NSRange, open: NSRange, close: NSRange)
         case link(range: NSRange, textRange: NSRange, url: NSRange, markers: [NSRange])
@@ -394,7 +399,7 @@ enum InlineParser {
     /// closes at the FIRST exact `close` match on the same line, and a lone
     /// occurrence of `close`'s first character inside the content aborts the
     /// candidate (it stays literal).
-    private static func matchExtensionSpan(_ ns: NSString, _ len: Int, start i: Int, entry: ExtensionRegistry.Entry) -> Span? {
+    static func matchExtensionSpan(_ ns: NSString, _ len: Int, start i: Int, entry: ExtensionRegistry.Entry) -> Span? {
         let open = entry.open, close = entry.close
         guard !open.isEmpty, !close.isEmpty else { return nil }
         guard matches(ns, len, at: i, chars: open) else { return nil }
@@ -436,7 +441,7 @@ enum InlineParser {
     }
 
     /// `![[ target ]]`
-    private static func matchImageEmbed(_ ns: NSString, _ len: Int, start i: Int) -> Span? {
+    static func matchImageEmbed(_ ns: NSString, _ len: Int, start i: Int) -> Span? {
         let contentStart = i + 3
         guard let close = closeDoubleBracket(ns, len, from: contentStart) else { return nil }
         return .imageEmbed(
@@ -447,7 +452,7 @@ enum InlineParser {
     }
 
     /// `[[ name (| id)? ]]`
-    private static func matchWikiLink(_ ns: NSString, _ len: Int, start i: Int) -> Span? {
+    static func matchWikiLink(_ ns: NSString, _ len: Int, start i: Int) -> Span? {
         let contentStart = i + 2
         var k = contentStart
         var pipeIdx = -1
@@ -518,7 +523,7 @@ enum InlineParser {
     }
 
     /// `$ math $` — single dollars, content has no `$`, passes the math heuristic.
-    private static func matchInlineLatex(_ ns: NSString, _ len: Int, start i: Int) -> Span? {
+    static func matchInlineLatex(_ ns: NSString, _ len: Int, start i: Int) -> Span? {
         if i > 0, ns.character(at: i - 1) == dollar { return nil }
         let contentStart = i + 1
         var k = contentStart
@@ -837,7 +842,7 @@ enum InlineParser {
         case .text(let r): return .text(s(r))
         case .code(let r, let c): return .code(range: s(r), content: s(c))
         case .emphasis(let k, let r, let m, let ch): return .emphasis(k, range: s(r), markers: m.map(s), children: offsetNodes(ch, by: d))
-        case .link(let r, let tr, let u, let m, let ch): return .link(range: s(r), textRange: s(tr), url: s(u), markers: m.map(s), children: offsetNodes(ch, by: d))
+        case .link(let r, let tr, let u, let m, let ch, let destination): return .link(range: s(r), textRange: s(tr), url: s(u), markers: m.map(s), children: offsetNodes(ch, by: d), destination: destination)
         case .image(let r, let a, let u, let m): return .image(range: s(r), alt: s(a), url: s(u), markers: m.map(s))
         case .wikiLink(let r, let n, let id, let m): return .wikiLink(range: s(r), name: s(n), id: id.map(s), markers: m.map(s))
         case .imageEmbed(let r, let t, let m): return .imageEmbed(range: s(r), target: s(t), markers: m.map(s))

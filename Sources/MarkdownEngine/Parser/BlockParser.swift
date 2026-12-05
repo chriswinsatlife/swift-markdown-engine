@@ -171,6 +171,7 @@ enum BlockParser {
     /// Splice-parse against a precomputed change region (descriptor- or scan-derived):
     /// reparse the affected block window, splice between untouched prefix/suffix; nil to fall back to full.
     static func incrementalParse(oldChars o: [unichar], oldBlocks: [Block], newChars n: [unichar], newNS: NSString, diff: BufferDiff, registry: ExtensionRegistry = .empty) -> (blocks: [Block], window: Int)? {
+        guard !registry.blockEntries.isEmpty else { return nil }
         guard !oldBlocks.isEmpty else { return nil }
         let oldLen = o.count, newLen = n.count
         guard oldLen > 0, newLen > 0 else { return nil }
@@ -265,6 +266,10 @@ enum BlockParser {
     }
 
     static func computeBlocks(_ text: String, registry: ExtensionRegistry = .empty) -> [Block] {
+        registry.blockEntries.isEmpty ? syntaxTreeBlocks(text, registry: registry) : computeLegacyBlocks(text, registry: registry)
+    }
+
+    static func computeLegacyBlocks(_ text: String, registry: ExtensionRegistry = .empty) -> [Block] {
         let nsText = text as NSString
         let length = nsText.length
         guard length > 0 else { return [] }

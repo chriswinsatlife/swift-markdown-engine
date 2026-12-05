@@ -97,7 +97,7 @@ enum MarkdownASTStyler {
                 switch node {
                 case .code(let range, _): ranges.append(range)
                 case .emphasis(_, _, _, let children),
-                     .link(_, _, _, _, let children): walk(children)
+                     .link(_, _, _, _, let children, _): walk(children)
                 case .ext(let node): walk(node.children)
                 default: break
                 }
@@ -131,7 +131,7 @@ enum MarkdownASTStyler {
         func walk(_ nodes: [InlineNode]) {
             for node in nodes {
                 switch node {
-                case .link(let range, _, _, _, let children):
+                case .link(let range, _, _, _, let children, _):
                     ranges.append(range)
                     walk(children)
                 case .wikiLink(let range, _, _, _):
@@ -938,8 +938,8 @@ enum MarkdownASTStyler {
                        .font: ctx.inlineMarkerFont]
                 for marker in markers(of: range, content: contentRange) { attrs.append((marker, markerAttrs)) }
 
-            case .link(let range, let textRange, let url, let markers, let children):
-                styleLink(range: range, textRange: textRange, url: url, markers: markers, children: children, font: font, ctx: ctx, into: &attrs)
+            case .link(let range, let textRange, let url, let markers, let children, let destination):
+                styleLink(range: range, textRange: textRange, url: url, destination: destination, markers: markers, children: children, font: font, ctx: ctx, into: &attrs)
 
             case .wikiLink(let range, let name, _, let markers):
                 styleWikiLink(range: range, name: name, markers: markers, ctx: ctx, into: &attrs)
@@ -951,12 +951,12 @@ enum MarkdownASTStyler {
     }
 
     private static func styleLink(
-        range: NSRange, textRange: NSRange, url urlRange: NSRange, markers: [NSRange],
+        range: NSRange, textRange: NSRange, url urlRange: NSRange, destination: String?, markers: [NSRange],
         children: [InlineNode], font: NSFont, ctx: Ctx, into attrs: inout [StyledRange]
     ) {
         attrs.append((range, [.spellingState: 0]))
-        var urlString = ctx.ns.substring(with: urlRange)
-        if !urlString.contains("://") { urlString = "https://\(urlString)" }
+        var urlString = destination ?? ctx.ns.substring(with: urlRange)
+        if !urlString.contains("://"), !urlString.hasPrefix("mailto:"), !urlString.hasPrefix("tel:") { urlString = "https://\(urlString)" }
         let isActive = ctx.isActive(range)
         if let url = URL(string: urlString) {
             if isActive {
@@ -1033,7 +1033,7 @@ enum MarkdownASTStyler {
                 let active = forceReveal || ctx.isActive(node.range)
                 if !active { shrink(node.markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(node.children, ctx: ctx, forceReveal: active, into: &attrs)
-            case .link(let range, _, _, let markers, let children):
+            case .link(let range, _, _, let markers, let children, _):
                 let active = forceReveal || ctx.isActive(range)
                 if !active {
                     shrink(markers, ctx: ctx, into: &attrs)

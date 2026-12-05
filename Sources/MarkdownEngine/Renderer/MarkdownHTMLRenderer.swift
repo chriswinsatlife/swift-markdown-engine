@@ -297,8 +297,8 @@ public enum MarkdownHTMLRenderer {
             case .boldItalic: return "<strong><em>\(inner)</em></strong>"
             }
 
-        case .link(_, _, let url, _, let children):
-            return "<a href=\"\(escape(ns.substring(with: url)))\">\(renderInlines(children, ns: ns, env: env, linkable: false))</a>"
+        case .link(_, _, let url, _, let children, let destination):
+            return "<a href=\"\(escape(destination ?? ns.substring(with: url)))\">\(renderInlines(children, ns: ns, env: env, linkable: false))</a>"
 
         case .image(_, let alt, let url, _):
             return "<img src=\"\(escape(ns.substring(with: url)))\" alt=\"\(escape(ns.substring(with: alt)))\">"

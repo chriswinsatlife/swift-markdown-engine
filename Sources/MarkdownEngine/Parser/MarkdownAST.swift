@@ -239,6 +239,9 @@ enum DocumentAST {
         var i = range.location
         while i < end, ns.character(at: i) == space || ns.character(at: i) == tab { i += 1 }
         let hashStart = i
+        if i < end, ns.character(at: i) != hash {
+            return setextHeading(range, ns, contentStart: i, scoped: scoped, registry: registry)
+        }
         var level = 0
         while i < end, ns.character(at: i) == hash { level += 1; i += 1 }
 
@@ -251,6 +254,23 @@ enum DocumentAST {
         let contentRange = NSRange(location: contentStart, length: contentEnd - contentStart)
 
         return .heading(level: level, range: range, markers: markers,
+                        inlines: scoped ? InlineParser.parse(ns, range: contentRange, registry: registry) : [])
+    }
+
+    private static func setextHeading(_ range: NSRange, _ ns: NSString, contentStart: Int, scoped: Bool,
+                                      registry: ExtensionRegistry) -> BlockNode {
+        let end = NSMaxRange(range)
+        let underline = ns.lineRange(for: NSRange(location: max(range.location, end - 1), length: 0))
+        var markerStart = underline.location
+        while markerStart < end, ns.character(at: markerStart) == space || ns.character(at: markerStart) == tab { markerStart += 1 }
+        var markerEnd = NSMaxRange(underline)
+        while markerEnd > markerStart, isLineBreak(ns.character(at: markerEnd - 1)) { markerEnd -= 1 }
+        let level = markerStart < end && ns.character(at: markerStart) == 0x3D ? 1 : 2
+        var contentEnd = underline.location
+        while contentEnd > contentStart, isLineBreak(ns.character(at: contentEnd - 1)) { contentEnd -= 1 }
+        let contentRange = NSRange(location: contentStart, length: max(0, contentEnd - contentStart))
+        return .heading(level: level, range: range,
+                        markers: [NSRange(location: markerStart, length: max(0, markerEnd - markerStart))],
                         inlines: scoped ? InlineParser.parse(ns, range: contentRange, registry: registry) : [])
     }
 
@@ -332,9 +352,12 @@ enum DocumentAST {
 
     private static func owningItemLine(above lineRange: NSRange, _ ns: NSString, in block: NSRange) -> NSRange {
         var cursor = lineRange.location
-        while cursor > block.location {
+        while cursor > 0 {
             let previous = ns.lineRange(for: NSRange(location: cursor - 1, length: 0))
-            if BlockParser.isListItem(ns.substring(with: previous)) { return previous }
+            let text = ns.substring(with: previous)
+            if BlockParser.isListItem(text) { return previous }
+            let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if previous.location < block.location, !isBlank, !BlockParser.isListContinuation(text) { break }
             cursor = previous.location
         }
         return ns.lineRange(for: NSRange(location: block.location, length: 0))

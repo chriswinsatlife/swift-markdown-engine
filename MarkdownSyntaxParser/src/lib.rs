@@ -9,6 +9,7 @@ const OPTION_MATH: u32 = 32;
 const OPTION_GFM_ALERTS: u32 = 64;
 const OPTION_WIKILINKS: u32 = 128;
 const OPTION_AUTOLINK_LITERALS: u32 = 256;
+const OPTION_SINGLE_TILDE_SUBSCRIPT: u32 = 512;
 
 const RECORD_START: u32 = 1;
 const RECORD_END: u32 = 2;
@@ -81,6 +82,7 @@ fn parser_options(options: u32) -> Options {
     if options & OPTION_GFM_ALERTS != 0 { result |= Options::ENABLE_GFM; }
     if options & OPTION_WIKILINKS != 0 { result |= Options::ENABLE_WIKILINKS; }
     if options & OPTION_AUTOLINK_LITERALS != 0 { result |= Options::ENABLE_GFM_AUTOLINK_LITERALS; }
+    if options & OPTION_SINGLE_TILDE_SUBSCRIPT != 0 { result |= Options::ENABLE_SUBSCRIPT; }
     result
 }
 

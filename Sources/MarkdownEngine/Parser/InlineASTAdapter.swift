@@ -35,7 +35,7 @@ enum InlineASTAdapter {
                                         contentRange: between(markers), markerRanges: markers))
             children.forEach { append($0, to: &result) }
 
-        case .link(let range, let textRange, _, let markers, let children):
+        case .link(let range, let textRange, _, let markers, let children, _):
             result.append(MarkdownToken(kind: .link, range: range, contentRange: textRange, markerRanges: markers))
             children.forEach { append($0, to: &result) }
 

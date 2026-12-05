@@ -56,7 +56,7 @@ struct DirectiveParserTests {
                 case .ext(let ext):
                     if DirectiveRegistry.directiveID(forNodeID: ext.extensionID) != nil { found.append(ext) }
                     walk(ext.children)
-                case .emphasis(_, _, _, let children), .link(_, _, _, _, let children):
+                case .emphasis(_, _, _, let children), .link(_, _, _, _, let children, _):
                     walk(children)
                 default:
                     break
