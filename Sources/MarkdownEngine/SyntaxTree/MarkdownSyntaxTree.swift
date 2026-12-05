@@ -96,13 +96,25 @@ public struct MarkdownSyntaxTree: Sendable {
     }
 
     static func parse(_ text: String, options: MarkdownSyntaxOptions, maximumDepth: Int) -> MarkdownSyntaxTree {
-        var source = text
-        let utf8Count = source.utf8.count
-        let length = (text as NSString).length
-        let utf16Offsets: [Int32]? = utf8Count == length ? nil : utf16OffsetsByUTF8Offset(source)
-        let result: MarkdownSyntaxParseResult = source.withUTF8 { buffer in
-            markdown_syntax_parse(buffer.baseAddress, buffer.count, options.rawValue)
+        let ns = text as NSString
+        let length = ns.length
+        let units = UnsafeMutableBufferPointer<UInt16>.allocate(capacity: max(length, 1))
+        defer { units.deallocate() }
+        ns.getCharacters(units.baseAddress!, range: NSRange(location: 0, length: length))
+        return parse(utf16: UnsafeBufferPointer(rebasing: units[0 ..< length]), options: options, maximumDepth: maximumDepth)
+    }
+
+    static func parse(utf16 units: UnsafeBufferPointer<UInt16>, options: MarkdownSyntaxOptions, maximumDepth: Int) -> MarkdownSyntaxTree {
+        let length = units.count
+        let capacity = length * 3 + 1
+        let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
+        let utf16OffsetByUTF8Offset = UnsafeMutablePointer<Int32>.allocate(capacity: capacity)
+        defer {
+            bytes.deallocate()
+            utf16OffsetByUTF8Offset.deallocate()
         }
+        let utf8Count = transcodeToUTF8(units, bytes: bytes, utf16OffsetByUTF8Offset: utf16OffsetByUTF8Offset)
+        let result = markdown_syntax_parse(bytes, utf8Count, options.rawValue)
         defer { markdown_syntax_parse_result_free(result) }
         let records = UnsafeBufferPointer(start: result.records, count: result.record_count)
         let strings = UnsafeBufferPointer(start: result.strings, count: result.strings_length)
@@ -111,14 +123,9 @@ public struct MarkdownSyntaxTree: Sendable {
             let slice = UnsafeBufferPointer(rebasing: strings[Int(record.string_start) ..< Int(record.string_start + record.string_length)])
             return String(decoding: slice, as: UTF8.self)
         }
-        func utf16Offset(_ utf8Offset: UInt32) -> Int {
-            let clamped = min(Int(utf8Offset), utf8Count)
-            guard let utf16Offsets else { return clamped }
-            return Int(utf16Offsets[clamped])
-        }
         func utf16Range(_ record: MarkdownSyntaxRecord) -> NSRange {
-            let start = utf16Offset(record.start)
-            let end = utf16Offset(record.end)
+            let start = Int(utf16OffsetByUTF8Offset[min(Int(record.start), utf8Count)])
+            let end = Int(utf16OffsetByUTF8Offset[min(Int(record.end), utf8Count)])
             return NSRange(location: start, length: max(0, end - start))
         }
 
@@ -167,7 +174,7 @@ public struct MarkdownSyntaxTree: Sendable {
                     }
                 }
                 let created = append(kind)
-                if case .item = kind { nodes[created].range = itemRangeStartingAtMarker(range, text: text as NSString) }
+                if case .item = kind { nodes[created].range = itemRangeStartingAtMarker(range, units: units) }
                 stack.append(created)
             case 2:
                 if stack.count > 1 { stack.removeLast() }
@@ -188,28 +195,58 @@ public struct MarkdownSyntaxTree: Sendable {
         return MarkdownSyntaxTree(nodes: nodes, length: length)
     }
 
-    private static func itemRangeStartingAtMarker(_ range: NSRange, text: NSString) -> NSRange {
+    private static func itemRangeStartingAtMarker(_ range: NSRange, units: UnsafeBufferPointer<UInt16>) -> NSRange {
         var start = range.location
-        let end = NSMaxRange(range)
+        let end = min(NSMaxRange(range), units.count)
         while start < end {
-            let character = text.character(at: start)
+            let character = units[start]
             guard character == 0x0A || character == 0x0D else { break }
             start += 1
         }
         return NSRange(location: start, length: end - start)
     }
 
-    private static func utf16OffsetsByUTF8Offset(_ text: String) -> [Int32] {
-        var offsets = [Int32]()
-        offsets.reserveCapacity(text.utf8.count + 1)
-        var utf16Offset: Int32 = 0
-        for scalar in text.unicodeScalars {
-            let utf8Length = UTF8.width(scalar)
-            for _ in 0 ..< utf8Length { offsets.append(utf16Offset) }
-            utf16Offset += Int32(UTF16.width(scalar))
+    private static func transcodeToUTF8(_ units: UnsafeBufferPointer<UInt16>, bytes: UnsafeMutablePointer<UInt8>,
+                                        utf16OffsetByUTF8Offset offsets: UnsafeMutablePointer<Int32>) -> Int {
+        let length = units.count
+        var input = 0
+        var output = 0
+        while input < length {
+            let unit = units[input]
+            let start = Int32(input)
+            if unit < 0x80 {
+                bytes[output] = UInt8(unit)
+                offsets[output] = start
+                output += 1
+                input += 1
+            } else if unit < 0x800 {
+                bytes[output] = UInt8(0xC0 | (unit >> 6))
+                bytes[output + 1] = UInt8(0x80 | (unit & 0x3F))
+                offsets[output] = start
+                offsets[output + 1] = start
+                output += 2
+                input += 1
+            } else if unit >= 0xD800, unit < 0xDC00, input + 1 < length, units[input + 1] >= 0xDC00, units[input + 1] < 0xE000 {
+                let scalar = 0x10000 + ((UInt32(unit) - 0xD800) << 10) + (UInt32(units[input + 1]) - 0xDC00)
+                bytes[output] = UInt8(0xF0 | (scalar >> 18))
+                bytes[output + 1] = UInt8(0x80 | ((scalar >> 12) & 0x3F))
+                bytes[output + 2] = UInt8(0x80 | ((scalar >> 6) & 0x3F))
+                bytes[output + 3] = UInt8(0x80 | (scalar & 0x3F))
+                for index in 0 ..< 4 { offsets[output + index] = start }
+                output += 4
+                input += 2
+            } else {
+                let scalar: UInt16 = unit >= 0xD800 && unit < 0xE000 ? 0xFFFD : unit
+                bytes[output] = UInt8(0xE0 | (scalar >> 12))
+                bytes[output + 1] = UInt8(0x80 | ((scalar >> 6) & 0x3F))
+                bytes[output + 2] = UInt8(0x80 | (scalar & 0x3F))
+                for index in 0 ..< 3 { offsets[output + index] = start }
+                output += 3
+                input += 1
+            }
         }
-        offsets.append(utf16Offset)
-        return offsets
+        offsets[output] = Int32(length)
+        return output
     }
 
     private static func tableAlignment(_ value: UInt32) -> MarkdownTableAlignment {

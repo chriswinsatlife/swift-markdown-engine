@@ -6,15 +6,14 @@ extension BlockParser {
         let ns = text as NSString
         let length = ns.length
         guard length > 0 else { return [] }
-        let tree = MarkdownSyntaxTree.parseKeepingUnclosedFencesLiteral(text, options: InlineParser.syntaxOptions(for: registry), maximumDepth: 1)
+        let storage = UnsafeMutableBufferPointer<UInt16>.allocate(capacity: length)
+        defer { storage.deallocate() }
+        ns.getCharacters(storage.baseAddress!, range: NSRange(location: 0, length: length))
+        let units = UnsafeBufferPointer(storage)
+        let tree = MarkdownSyntaxTree.parseKeepingUnclosedFencesLiteral(utf16: units, options: InlineParser.syntaxOptions(for: registry), maximumDepth: 1)
 
-        var lines: [NSRange] = []
-        var cursor = 0
-        while cursor < length {
-            let line = ns.lineRange(for: NSRange(location: cursor, length: 0))
-            lines.append(line)
-            cursor = NSMaxRange(line)
-        }
+        let lines = UTF16Lines.ranges(in: units)
+        let blankLines = lines.map { UTF16Lines.isBlank($0, in: units) }
         func lineIndex(containing location: Int) -> Int {
             var low = 0
             var high = lines.count - 1
@@ -23,14 +22,6 @@ extension BlockParser {
                 if lines[middle].location <= location { low = middle } else { high = middle - 1 }
             }
             return low
-        }
-        func isBlankLine(_ index: Int) -> Bool {
-            let line = lines[index]
-            for position in line.location ..< NSMaxRange(line) {
-                let character = ns.character(at: position)
-                if character != 0x20, character != 0x09, character != 0x0A, character != 0x0D { return false }
-            }
-            return true
         }
         func span(_ first: Int, _ last: Int) -> NSRange {
             NSRange(location: lines[first].location, length: NSMaxRange(lines[last]) - lines[first].location)
@@ -42,9 +33,9 @@ extension BlockParser {
         func appendGap(upTo endLine: Int) {
             var index = nextLine
             while index < endLine {
-                let blank = isBlankLine(index)
+                let blank = blankLines[index]
                 var last = index
-                while last + 1 < endLine, isBlankLine(last + 1) == blank { last += 1 }
+                while last + 1 < endLine, blankLines[last + 1] == blank { last += 1 }
                 blocks.append(Block(kind: blank ? .blank : .paragraph, range: span(index, last)))
                 index = last + 1
             }
@@ -56,17 +47,17 @@ extension BlockParser {
             guard node.range.length > 0 else { continue }
             var first = lineIndex(containing: node.range.location)
             var last = lineIndex(containing: max(node.range.location, NSMaxRange(node.range) - 1))
-            while last > first, isBlankLine(last) { last -= 1 }
+            while last > first, blankLines[last] { last -= 1 }
             if first < nextLine { first = nextLine }
             guard first <= last else { continue }
             appendGap(upTo: first)
-            let kind = blockKind(for: node, first: first, last: last, lines: lines, ns: ns)
+            let kind = blockKind(for: node, first: first, last: last, lines: lines, units: units)
             if kind == .list {
                 var index = first
                 while index <= last {
-                    let blank = isBlankLine(index)
+                    let blank = blankLines[index]
                     var end = index
-                    while end + 1 <= last, isBlankLine(end + 1) == blank { end += 1 }
+                    while end + 1 <= last, blankLines[end + 1] == blank { end += 1 }
                     blocks.append(Block(kind: blank ? .blank : .list, range: span(index, end)))
                     index = end + 1
                 }
@@ -79,21 +70,31 @@ extension BlockParser {
         return blocks
     }
 
-    private static func blockKind(for node: MarkdownSyntaxNode, first: Int, last: Int, lines: [NSRange], ns: NSString) -> BlockKind {
-        func lineText(_ index: Int) -> String { ns.substring(with: lines[index]) }
+    private static func blockKind(for node: MarkdownSyntaxNode, first: Int, last: Int, lines: [NSRange], units: UnsafeBufferPointer<UInt16>) -> BlockKind {
+        func trimmed(_ range: NSRange) -> NSRange { UTF16Lines.trimmingWhitespace(range, in: units) }
+        func starts(_ range: NSRange, with prefix: [UInt16]) -> Bool {
+            guard range.length >= prefix.count else { return false }
+            for (offset, unit) in prefix.enumerated() where units[range.location + offset] != unit { return false }
+            return true
+        }
+        func ends(_ range: NSRange, with suffix: [UInt16]) -> Bool {
+            guard range.length >= suffix.count else { return false }
+            let start = NSMaxRange(range) - suffix.count
+            for (offset, unit) in suffix.enumerated() where units[start + offset] != unit { return false }
+            return true
+        }
         switch node.kind {
         case .paragraph:
-            let trimmed = ns.substring(with: NSRange(location: lines[first].location,
-                                                     length: NSMaxRange(lines[last]) - lines[first].location))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.count >= 4, trimmed.hasPrefix("$$"), trimmed.hasSuffix("$$") { return .blockLatex }
+            let content = trimmed(NSRange(location: lines[first].location, length: NSMaxRange(lines[last]) - lines[first].location))
+            if content.length >= 4, starts(content, with: [0x24, 0x24]), ends(content, with: [0x24, 0x24]) { return .blockLatex }
             return .paragraph
         case .heading:
             return .heading
         case .blockQuote:
             return .blockquote
         case .codeBlock(let fenced, _):
-            guard fenced, last > first, lineText(first).hasPrefix("```"), lineText(last).hasPrefix("```") else {
+            let fence: [UInt16] = [0x60, 0x60, 0x60]
+            guard fenced, last > first, starts(lines[first], with: fence), starts(lines[last], with: fence) else {
                 return .paragraph
             }
             return .fencedCode
@@ -101,8 +102,8 @@ extension BlockParser {
             return .list
         case .table:
             for index in first ... last {
-                let trimmed = lineText(index).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard trimmed.count >= 2, trimmed.hasPrefix("|"), trimmed.hasSuffix("|") else { return .paragraph }
+                let content = trimmed(lines[index])
+                guard content.length >= 2, starts(content, with: [0x7C]), ends(content, with: [0x7C]) else { return .paragraph }
             }
             return .table
         case .thematicBreak:
@@ -113,39 +114,117 @@ extension BlockParser {
     }
 }
 
+enum UTF16Lines {
+
+    static func isLineTerminator(_ unit: UInt16) -> Bool {
+        unit == 0x0A || unit == 0x0D || unit == 0x85 || unit == 0x2028 || unit == 0x2029
+    }
+
+    static func isWhitespaceOrNewline(_ unit: UInt16) -> Bool {
+        switch unit {
+        case 0x09 ... 0x0D, 0x20, 0x85, 0xA0, 0x1680, 0x2000 ... 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000: return true
+        default: return false
+        }
+    }
+
+    static func ranges(in units: UnsafeBufferPointer<UInt16>) -> [NSRange] {
+        var lines: [NSRange] = []
+        let length = units.count
+        var start = 0
+        var index = 0
+        while index < length {
+            let unit = units[index]
+            guard isLineTerminator(unit) else {
+                index += 1
+                continue
+            }
+            var end = index + 1
+            if unit == 0x0D, end < length, units[end] == 0x0A { end += 1 }
+            lines.append(NSRange(location: start, length: end - start))
+            start = end
+            index = end
+        }
+        if start < length { lines.append(NSRange(location: start, length: length - start)) }
+        return lines
+    }
+
+    static func lineRange(containing location: Int, in units: UnsafeBufferPointer<UInt16>) -> NSRange {
+        let length = units.count
+        var start = min(location, length)
+        if start > 0, start < length, units[start] == 0x0A, units[start - 1] == 0x0D { start -= 1 }
+        while start > 0, !isLineTerminator(units[start - 1]) { start -= 1 }
+        var end = start
+        while end < length, !isLineTerminator(units[end]) { end += 1 }
+        if end < length {
+            end += units[end] == 0x0D && end + 1 < length && units[end + 1] == 0x0A ? 2 : 1
+        }
+        return NSRange(location: start, length: end - start)
+    }
+
+    static func isBlank(_ line: NSRange, in units: UnsafeBufferPointer<UInt16>) -> Bool {
+        for position in line.location ..< NSMaxRange(line) {
+            let unit = units[position]
+            if unit != 0x20, unit != 0x09, unit != 0x0A, unit != 0x0D { return false }
+        }
+        return true
+    }
+
+    static func trimmingWhitespace(_ range: NSRange, in units: UnsafeBufferPointer<UInt16>) -> NSRange {
+        var start = range.location
+        var end = NSMaxRange(range)
+        while start < end, isWhitespaceOrNewline(units[start]) { start += 1 }
+        while end > start, isWhitespaceOrNewline(units[end - 1]) { end -= 1 }
+        return NSRange(location: start, length: end - start)
+    }
+}
+
 extension MarkdownSyntaxTree {
 
     static func parseKeepingUnclosedFencesLiteral(_ text: String, options: MarkdownSyntaxOptions, maximumDepth: Int = Int.max) -> MarkdownSyntaxTree {
-        var source = text
-        var tree = parse(source, options: options, maximumDepth: maximumDepth)
-        var attempts = 0
-        while attempts < 64, let opener = firstUnclosedFenceOpener(in: tree, text: source as NSString) {
-            let ns = NSMutableString(string: source)
-            ns.replaceCharacters(in: opener, with: String(repeating: "\u{2007}", count: opener.length))
-            source = ns as String
-            tree = parse(source, options: options, maximumDepth: maximumDepth)
-            attempts += 1
-        }
-        return tree
+        let ns = text as NSString
+        let length = ns.length
+        let storage = UnsafeMutableBufferPointer<UInt16>.allocate(capacity: max(length, 1))
+        defer { storage.deallocate() }
+        ns.getCharacters(storage.baseAddress!, range: NSRange(location: 0, length: length))
+        return parseKeepingUnclosedFencesLiteral(utf16: UnsafeBufferPointer(rebasing: storage[0 ..< length]), options: options, maximumDepth: maximumDepth)
     }
 
-    private static func firstUnclosedFenceOpener(in tree: MarkdownSyntaxTree, text ns: NSString) -> NSRange? {
+    static func parseKeepingUnclosedFencesLiteral(utf16 units: UnsafeBufferPointer<UInt16>, options: MarkdownSyntaxOptions,
+                                                  maximumDepth: Int = Int.max) -> MarkdownSyntaxTree {
+        var tree = parse(utf16: units, options: options, maximumDepth: maximumDepth)
+        guard var opener = firstUnclosedFenceOpener(in: tree, units: units) else { return tree }
+        let edited = UnsafeMutableBufferPointer<UInt16>.allocate(capacity: units.count)
+        defer { edited.deallocate() }
+        _ = edited.initialize(from: units)
+        let editedUnits = UnsafeBufferPointer(edited)
+        var attempts = 0
+        while true {
+            for position in opener.location ..< NSMaxRange(opener) { edited[position] = 0x2007 }
+            tree = parse(utf16: editedUnits, options: options, maximumDepth: maximumDepth)
+            attempts += 1
+            guard attempts < 64, let next = firstUnclosedFenceOpener(in: tree, units: editedUnits) else { return tree }
+            opener = next
+        }
+    }
+
+    private static func firstUnclosedFenceOpener(in tree: MarkdownSyntaxTree, units: UnsafeBufferPointer<UInt16>) -> NSRange? {
         for child in tree.root.children {
             let node = tree.nodes[child]
             guard case .codeBlock(fenced: true, _) = node.kind, node.range.length > 0 else { continue }
-            let firstLine = ns.lineRange(for: NSRange(location: node.range.location, length: 0))
-            let lastLine = ns.lineRange(for: NSRange(location: max(node.range.location, NSMaxRange(node.range) - 1), length: 0))
+            let firstLine = UTF16Lines.lineRange(containing: node.range.location, in: units)
+            let lastLine = UTF16Lines.lineRange(containing: max(node.range.location, NSMaxRange(node.range) - 1), in: units)
             var start = firstLine.location
-            while start < NSMaxRange(firstLine), ns.character(at: start) == 0x20 { start += 1 }
+            while start < NSMaxRange(firstLine), units[start] == 0x20 { start += 1 }
             guard start < NSMaxRange(firstLine) else { continue }
-            let fence = ns.character(at: start)
+            let fence = units[start]
             guard fence == 0x60 || fence == 0x7E else { continue }
             var runEnd = start
-            while runEnd < NSMaxRange(firstLine), ns.character(at: runEnd) == fence { runEnd += 1 }
+            while runEnd < NSMaxRange(firstLine), units[runEnd] == fence { runEnd += 1 }
             let openingLength = runEnd - start
             if lastLine.location > firstLine.location {
-                let closing = ns.substring(with: lastLine).trimmingCharacters(in: .whitespacesAndNewlines)
-                if closing.utf16.count >= openingLength, closing.utf16.allSatisfy({ $0 == fence }) { continue }
+                let closing = UTF16Lines.trimmingWhitespace(lastLine, in: units)
+                if closing.length >= openingLength,
+                   (closing.location ..< NSMaxRange(closing)).allSatisfy({ units[$0] == fence }) { continue }
             }
             return NSRange(location: start, length: openingLength)
         }
