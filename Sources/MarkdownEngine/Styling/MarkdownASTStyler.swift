@@ -628,26 +628,57 @@ enum MarkdownASTStyler {
 
     static let autoLinkCacheMaximumScanLength = 16_384
 
-    private static func autoLinkMatches(in ctx: Ctx, scan: NSRange, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
-        func detect(in text: String, range: NSRange) -> [(range: NSRange, url: URL)] {
-            var found: [(range: NSRange, url: URL)] = []
-            detector.enumerateMatches(in: text, range: range) { match, _, _ in
-                guard let match, let url = match.url else { return }
-                found.append((match.range, url))
-            }
-            return found
+    private static let autoLinkPreparationQueue = DispatchQueue(label: "MarkdownASTStyler.autoLinkPreparation", qos: .utility)
+
+    private final class AutoLinkPreparation {
+        private let lock = NSLock()
+        private var cancelled = false
+        var isCancelled: Bool { lock.withLock { cancelled } }
+        func cancel() { lock.withLock { cancelled = true } }
+    }
+
+    private static var autoLinkPreparation: AutoLinkPreparation?
+
+    private static func detectAutoLinks(in text: String, range: NSRange, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+        var found: [(range: NSRange, url: URL)] = []
+        detector.enumerateMatches(in: text, range: range) { match, _, _ in
+            guard let match, let url = match.url else { return }
+            found.append((match.range, url))
         }
+        return found
+    }
+
+    private static func cachedAutoLinkMatches(forParagraphText key: NSString, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+        if let cached = autoLinkCache.object(forKey: key) { return cached.matches }
+        let matches = detectAutoLinks(in: key as String, range: NSRange(location: 0, length: key.length), detector: detector)
+        autoLinkCache.setObject(AutoLinkMatches(matches), forKey: key)
+        return matches
+    }
+
+    static func prepareAutoLinkMatches(in text: String) {
+        guard let detector = autoLinkDetector else { return }
+        autoLinkPreparation?.cancel()
+        let document = NSString(string: text)
+        let preparation = AutoLinkPreparation()
+        autoLinkPreparation = preparation
+        autoLinkPreparationQueue.async {
+            var location = 0
+            while location < document.length, !preparation.isCancelled {
+                let paragraph = document.paragraphRange(for: NSRange(location: location, length: 0))
+                if paragraph.length <= autoLinkCacheMaximumScanLength {
+                    _ = cachedAutoLinkMatches(forParagraphText: document.substring(with: paragraph) as NSString, detector: detector)
+                }
+                location = NSMaxRange(paragraph)
+            }
+        }
+    }
+
+    private static func autoLinkMatches(in ctx: Ctx, scan: NSRange, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
         guard scan.length > 0, scan.length <= autoLinkCacheMaximumScanLength else {
-            return detect(in: ctx.text, range: scan)
+            return detectAutoLinks(in: ctx.text, range: scan, detector: detector)
         }
         let key = ctx.ns.substring(with: scan) as NSString
-        let relative: [(range: NSRange, url: URL)]
-        if let cached = autoLinkCache.object(forKey: key) {
-            relative = cached.matches
-        } else {
-            relative = detect(in: key as String, range: NSRange(location: 0, length: key.length))
-            autoLinkCache.setObject(AutoLinkMatches(relative), forKey: key)
-        }
+        let relative = cachedAutoLinkMatches(forParagraphText: key, detector: detector)
         return relative.map { (NSRange(location: $0.range.location + scan.location, length: $0.range.length), $0.url) }
     }
 

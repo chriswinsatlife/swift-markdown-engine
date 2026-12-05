@@ -57,6 +57,7 @@ extension NativeTextViewCoordinator {
         lastSyncedText = text
         lastComputedStorage = text
         previousDisplayLength = (displayText as NSString).length
+        MarkdownASTStyler.prepareAutoLinkMatches(in: displayText)
         let nsDisplay = displayText as NSString
         // The selection this document was left with (see `leftSelections`). Set
         // inside the rebuild, after the transfer below has reset it, so the
