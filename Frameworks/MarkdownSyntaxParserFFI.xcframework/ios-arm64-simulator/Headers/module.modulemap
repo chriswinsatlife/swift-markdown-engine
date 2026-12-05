@@ -1,0 +1,4 @@
+module MarkdownSyntaxParserFFI {
+    header "markdown_syntax_parser.h"
+    export *
+}
