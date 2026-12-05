@@ -238,7 +238,14 @@ public enum WikiLinkService {
         if probe.contains("[[") || probe.contains("]]") { return nil }
         if previousMetadata.isEmpty {
             guard nsPrevStorage.length == nsDisplay.length - delta else { return nil }
-            return (displayText, [:])
+            var storage = previousStorage
+            let lower = String.Index(utf16Offset: editedRange.location, in: storage)
+            let upper = String.Index(utf16Offset: editedRange.location + oldEditLength, in: storage)
+            guard let scalarLower = lower.samePosition(in: storage.unicodeScalars),
+                  let scalarUpper = upper.samePosition(in: storage.unicodeScalars) else { return nil }
+            storage.unicodeScalars.replaceSubrange(scalarLower ..< scalarUpper, with: nsDisplay.substring(with: editedRange).unicodeScalars)
+            storage.makeContiguousUTF8()
+            return (storage, [:])
         }
 
         // …and no existing link may overlap the edit (old display coordinates;
