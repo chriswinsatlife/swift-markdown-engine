@@ -1,37 +1,18 @@
-//
-//  HTMLToMarkdownConverter.swift
-//  MarkdownEngine
-//
-//  Created by Luca Chen on 09.07.26.
-//
-
 import Foundation
-
-/// A lenient HTML→Markdown converter for the editor's smart-paste path.
-///
-/// Real-world clipboard HTML (from Claude, browsers, Word, Notion) is messy:
-/// inline styles, stray `<span>`/`<div>`/`<meta>` wrappers, mixed-case tags,
-/// and sometimes unclosed elements. This converter does NOT assume well-formed
-/// XML — it runs a tolerant tag scanner with a small nesting stack, unwraps
-/// unknown/styling-only tags, decodes entities, and collapses insignificant
-/// whitespace. It prefers robustness over completeness.
-///
-/// Returns `nil` when the input has no convertible structure (no tags), so the
-/// caller can fall back to the plain-text flavor.
 enum HTMLToMarkdownConverter {
 
     static func markdown(fromHTML html: String) -> String? {
         var sawTag = false
-        let root = parse(html, sawTag: &sawTag)
+        let source = clipboardFragment(html)
+        let root = parse(source, sawTag: &sawTag)
+        applyStyles(to: root)
         guard sawTag else { return nil }
         let rendered = renderBlocks(root.children).htmlTrimmed
         return rendered.isEmpty ? nil : rendered
     }
 
-    // MARK: - DOM
-
     private final class Node {
-        let name: String            // "" for a text node, "#root" for the root
+        let name: String
         var attrs: [String: String]
         var children: [Node] = []
         var text: String
@@ -45,12 +26,25 @@ enum HTMLToMarkdownConverter {
         var isText: Bool { name.isEmpty }
     }
 
-    private static let voidElements: Set<String> = [
-        "br", "hr", "img", "input", "meta", "link", "source",
-        "col", "area", "base", "wbr", "embed", "param", "track"
-    ]
+    private static func clipboardFragment(_ html: String) -> String {
+        var source = html
+        if let start = source.range(of: "<!--StartFragment-->", options: .caseInsensitive),
+           let end = source.range(of: "<!--EndFragment-->", options: .caseInsensitive),
+           start.upperBound <= end.lowerBound {
+            let expression = try! NSRegularExpression(pattern: #"<style\b[^>]*>.*?</style>"#, options: [.caseInsensitive, .dotMatchesLineSeparators])
+            let nsSource = source as NSString
+            let styles = expression.matches(in: source, range: NSRange(location: 0, length: nsSource.length)).map { nsSource.substring(with: $0.range) }.joined()
+            return styles + String(source[start.upperBound..<end.lowerBound])
+        }
+        if source.hasPrefix("Version:"), let start = source.range(of: "<") {
+            source = String(source[start.lowerBound...])
+        }
+        return source
+    }
 
-    // MARK: - Lenient parse
+    private static let voidElements: Set<String> = [
+        "br", "hr", "img", "input", "meta", "link", "source", "col", "area", "base", "wbr", "embed", "param", "track"
+    ]
 
     private static func parse(_ html: String, sawTag: inout Bool) -> Node {
         let root = Node(name: "#root")
@@ -66,7 +60,6 @@ enum HTMLToMarkdownConverter {
 
         while i < n {
             if chars[i] == "<" {
-                // HTML comment: skip through "-->"
                 if hasPrefix(chars, at: i, "<!--") {
                     var j = i + 4
                     while j + 2 < n, !(chars[j] == "-" && chars[j + 1] == "-" && chars[j + 2] == ">") {
@@ -75,18 +68,24 @@ enum HTMLToMarkdownConverter {
                     i = (j + 2 < n) ? j + 3 : n
                     continue
                 }
-                // Doctype / processing instruction: skip to ">"
                 if i + 1 < n, chars[i + 1] == "!" || chars[i + 1] == "?" {
                     var j = i + 1
                     while j < n, chars[j] != ">" { j += 1 }
                     i = (j < n) ? j + 1 : n
                     continue
                 }
-                // Generic tag: read to the next ">"
                 var j = i + 1
-                while j < n, chars[j] != ">" { j += 1 }
+                var quote: Character?
+                while j < n {
+                    let character = chars[j]
+                    if let active = quote {
+                        if character == active { quote = nil }
+                    } else if character == "\"" || character == "'" {
+                        quote = character
+                    } else if character == ">" { break }
+                    j += 1
+                }
                 if j >= n {
-                    // Unclosed "<": treat the remainder as literal text.
                     appendText(decodeHTMLEntities(String(chars[i..<n])))
                     break
                 }
@@ -103,6 +102,15 @@ enum HTMLToMarkdownConverter {
                     let selfClose = inner.hasSuffix("/")
                     let body = selfClose ? String(inner.dropLast()) : inner
                     let name = tagName(body)
+                    guard name.first?.isLetter == true else {
+                        appendText("<" + inner + ">")
+                        continue
+                    }
+                    if ["li", "p", "tr", "td", "th"].contains(name),
+                       let index = stack.lastIndex(where: { $0.name == name }), index > 0 {
+                        let boundaries: Set<String> = name == "li" ? ["ul", "ol"] : name == "p" ? ["li", "td", "th", "div"] : name == "tr" ? ["table"] : ["tr", "table"]
+                        if !stack[(index + 1)...].contains(where: { boundaries.contains($0.name) }) { stack.removeSubrange(index...) }
+                    }
                     let node = Node(name: name, attrs: parseAttrs(body, name: name))
                     top().children.append(node)
                     if !selfClose && !voidElements.contains(name) {
@@ -125,8 +133,6 @@ enum HTMLToMarkdownConverter {
         for k in 0..<p.count where chars[i + k] != p[k] { return false }
         return true
     }
-
-    /// Leading tag name (letters/digits until whitespace or "/"), lowercased.
     private static func tagName(_ body: String) -> String {
         var name = ""
         for ch in body {
@@ -152,18 +158,51 @@ enum HTMLToMarkdownConverter {
                 value = ns.substring(with: m.range(at: group))
                 break
             }
-            attrs[key] = decodeHTMLEntities(value)
+            attrs[key] = decodeHTMLEntities(value, inAttribute: true)
         }
         return attrs
     }
 
-    // MARK: - Block rendering
+    private static func applyStyles(to root: Node) {
+        let css = descendants(root, named: "style").map(rawText).joined(separator: "\n")
+        let expression = try! NSRegularExpression(pattern: #"([^{}]+)\{([^{}]*)\}"#)
+        let nsCSS = css as NSString
+        let rules = expression.matches(in: css, range: NSRange(location: 0, length: nsCSS.length)).flatMap { match in
+            nsCSS.substring(with: match.range(at: 1)).split(separator: ",").map {
+                (String($0).htmlTrimmed, declarations(nsCSS.substring(with: match.range(at: 2))))
+            }
+        }
+        func matches(_ selector: String, _ node: Node) -> Bool {
+            guard !selector.contains(where: { $0.isWhitespace || ">+~[:".contains($0) }) else { return false }
+            let components = selector.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            let tagAndID = components[0].split(separator: "#", omittingEmptySubsequences: false).map(String.init)
+            if !tagAndID[0].isEmpty, tagAndID[0] != "*", tagAndID[0].lowercased() != node.name { return false }
+            if tagAndID.count > 1, tagAndID[1] != node.attrs["id"] { return false }
+            let classes = Set((node.attrs["class"] ?? "").split(whereSeparator: \.isWhitespace).map(String.init))
+            return components.dropFirst().allSatisfy { classes.contains($0) }
+        }
+        func visit(_ node: Node) {
+            var properties: [String: String] = [:]
+            for (selector, values) in rules where matches(selector, node) { properties.merge(values) { _, new in new } }
+            properties.merge(declarations(node.attrs["style"] ?? "")) { _, new in new }
+            for (key, value) in properties { node.attrs["css-" + key] = value }
+            for child in node.children { visit(child) }
+        }
+        visit(root)
+    }
+
+    private static func declarations(_ css: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for declaration in css.split(separator: ";") {
+            let parts = declaration.split(separator: ":", maxSplits: 1)
+            if parts.count == 2 { result[String(parts[0]).htmlTrimmed.lowercased()] = String(parts[1]).htmlTrimmed.lowercased() }
+        }
+        return result
+    }
 
     private static func renderBlocks(_ children: [Node]) -> String {
         var blocks: [String] = []
         var inlineBuffer = ""
-        // Consecutive bare <li> siblings (Chromium strips the ul/ol wrapper on
-        // within-list copies) — collected into ONE tight list, not \n\n-spaced.
         var looseItems: [String] = []
 
         func flushInline() {
@@ -180,7 +219,6 @@ enum HTMLToMarkdownConverter {
 
         for child in children {
             if child.isText {
-                // Whitespace between bare <li> siblings must not split the run.
                 if !looseItems.isEmpty,
                    child.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     continue
@@ -206,17 +244,15 @@ enum HTMLToMarkdownConverter {
         flushItems()
         return blocks.joined(separator: "\n\n")
     }
-
-    /// Renders a block-level element, or returns `nil` when `node` is not a
-    /// block (so the caller folds it into the surrounding inline paragraph).
     private static func renderBlock(_ node: Node) -> String? {
+        if isHidden(node) { return "" }
         switch node.name {
         case "h1", "h2", "h3", "h4", "h5", "h6":
             let level = Int(node.name.dropFirst()) ?? 1
             return String(repeating: "#", count: level) + " "
                 + renderInlineChildren(node.children).htmlTrimmed
         case "p":
-            return renderInlineChildren(node.children).htmlTrimmed
+            return renderInlineNode(node).htmlTrimmed
         case "hr":
             return "----"
         case "ul":
@@ -234,30 +270,17 @@ enum HTMLToMarkdownConverter {
         case "div":
             return renderBlocks(node.children)
         case "html", "body":
-            // Some sources (GPT, CF_HTML exporters) put a full document on the
-            // clipboard; without these cases the wrapper fell into the inline
-            // unwrap and glued every block's text into one run.
             return renderBlocks(node.children)
         case "head", "style", "script", "title":
-            return ""   // metadata / code-for-the-browser — never content
+            return ""
         default:
-            // Any other element — a web component such as Gemini's
-            // <response-element>/<table-block>, a <section>, even a <span> —
-            // is a transparent wrapper when it holds block content. Folding it
-            // into the inline run unwrapped the table or list inside as well
-            // and glued all of its text into one line.
             return containsBlock(node) ? renderBlocks(node.children) : nil
         }
     }
-
-    /// Elements that open a Markdown block of their own.
     private static let blockElements: Set<String> = [
         "p", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6",
         "table", "blockquote", "pre", "hr"
     ]
-
-    /// True when `node`'s subtree holds a block element, i.e. `node` wraps
-    /// structure rather than a run of inline text.
     private static func containsBlock(_ node: Node) -> Bool {
         node.children.contains { blockElements.contains($0.name) || containsBlock($0) }
     }
@@ -274,11 +297,6 @@ enum HTMLToMarkdownConverter {
                 number += 1
                 items.append(renderListItem(child, ordered: ordered, number: number, depth: depth))
             case "ul", "ol":
-                // WebKit indents a bullet by hanging the sublist BESIDE the
-                // <li> instead of inside it — 6 of 6 nestings in a real Apple
-                // Mail paste. Invalid per spec, drawn correctly by every
-                // browser, so only a reader loses it: ignoring a non-<li>
-                // child dropped every item the sublist held (#1098).
                 let sub = renderList(child, ordered: child.name == "ol", depth: depth + 1)
                 if !sub.isEmpty { items.append(sub) }
             default:
@@ -289,8 +307,6 @@ enum HTMLToMarkdownConverter {
     }
 
     private static func renderListItem(_ li: Node, ordered: Bool, number: Int, depth: Int) -> String {
-        // One TAB per nesting level — the editor's native indent unit; two
-        // spaces would parse as a level but render barely indented (~7pt).
         let indent = String(repeating: "\t", count: depth)
 
         var marker: String
@@ -299,14 +315,10 @@ enum HTMLToMarkdownConverter {
         } else {
             marker = ordered ? "\(number). " : "- "
         }
-
-        // Walk the item's children, keeping the leading inline run as the head
-        // line, block children (paragraphs, etc.) as indented continuation
-        // blocks, and lists as nested lists. A <div> is a transparent wrapper.
         var head = ""
         var headSet = false
-        var blocks: [String] = []        // non-list continuation blocks
-        var nestedLists: [String] = []   // already carry their depth+1 indent
+        var blocks: [String] = []
+        var nestedLists: [String] = []
         var inlineRun: [Node] = []
 
         func flushInline() {
@@ -331,8 +343,6 @@ enum HTMLToMarkdownConverter {
                     flushInline()
                     if let block = renderBlock(child), !block.isEmpty { blocks.append(block) }
                 default:
-                    // Same rule as `renderBlock`: an unknown wrapper around
-                    // block content is transparent, like a <div>.
                     if containsBlock(child) { walk(child.children) } else { inlineRun.append(child) }
                 }
             }
@@ -343,11 +353,6 @@ enum HTMLToMarkdownConverter {
             head = blocks.removeFirst()
             headSet = true
         }
-
-        // Chat UIs (Claude) render task lists as literal "[ ] text" in plain
-        // <li>s; the text escaping turned that into "\[ \] ", which never
-        // re-renders as a checkbox. Reclaim the escaped prefix as a real
-        // task marker.
         if findCheckbox(li) == nil, !ordered {
             if head.hasPrefix("\\[ \\] ") {
                 marker = "- [ ] "
@@ -357,11 +362,7 @@ enum HTMLToMarkdownConverter {
                 head = String(head.dropFirst(6))
             }
         }
-        // Continuation lines align under the item's text (past the marker).
         let contIndent = indent + String(repeating: " ", count: marker.count)
-
-        // First line: marker + head; re-indent any embedded (hard-break) newline
-        // so the continuation stays inside the item.
         let headLines = head.components(separatedBy: "\n")
         var line = indent + marker + (headLines.first ?? "")
         for extra in headLines.dropFirst() {
@@ -394,7 +395,8 @@ enum HTMLToMarkdownConverter {
         var code = rawText(source)
         if code.hasPrefix("\n") { code.removeFirst() }
         if code.hasSuffix("\n") { code.removeLast() }
-        return "```\(language)\n\(code)\n```"
+        let fence = String(repeating: "`", count: max(3, longestBacktickRun(code) + 1))
+        return "\(fence)\(language)\n\(code)\n\(fence)"
     }
 
     private static func renderTable(_ node: Node) -> String {
@@ -427,52 +429,131 @@ enum HTMLToMarkdownConverter {
         return lines.joined(separator: "\n")
     }
 
-    // MARK: - Inline rendering
+    private struct InlineRun {
+        var text: String
+        let formats: Set<String>
+        let destination: String?
+        let code: Bool
+        let literal: Bool
+    }
 
     private static func renderInlineChildren(_ children: [Node]) -> String {
-        children.map(renderInlineNode).joined()
+        var runs: [InlineRun] = []
+        for child in children { collectInlineRuns(child, formats: [], destination: nil, code: false, into: &runs) }
+        var groups: [[InlineRun]] = []
+        for run in runs {
+            if let group = groups.last, group.last?.destination == run.destination {
+                groups[groups.count - 1].append(run)
+            } else { groups.append([run]) }
+        }
+        return groups.map { group in
+            let text = renderFormats(group, levels: ["bold", "italic", "strike", "underline", "highlight"])
+            guard let destination = group.first?.destination, !text.htmlTrimmed.isEmpty else { return text }
+            return "[\(text)](\(formatLinkDestination(destination)))"
+        }.joined()
     }
 
     private static func renderInlineNode(_ node: Node) -> String {
-        if node.isText { return escapeMarkdown(collapseWhitespace(node.text)) }
-        switch node.name {
-        case "strong", "b":
-            return "**" + renderInlineChildren(node.children) + "**"
-        case "em", "i":
-            return "*" + renderInlineChildren(node.children) + "*"
-        case "del", "s", "strike":
-            return "~~" + renderInlineChildren(node.children) + "~~"
-        case "mark":
-            return "==" + renderInlineChildren(node.children) + "=="
-        case "code":
-            return "`" + rawText(node) + "`"
-        case "br":
-            return "  \n"   // CommonMark hard break
-        case "a":
-            let inner = renderInlineChildren(node.children)
-            let href = node.attrs["href"] ?? ""
-            return href.isEmpty ? inner : "[\(inner)](\(formatLinkDestination(href)))"
-        case "input":
-            return ""   // checkboxes are handled at the list-item level
-        case "head", "style", "script", "title":
-            return ""   // metadata / code-for-the-browser — unwrapping would leak CSS/JS as text
-        default:
-            // Unknown / styling-only tags (span, font, sup, etc.) → unwrap.
-            return renderInlineChildren(node.children)
-        }
+        renderInlineChildren([node])
     }
 
-    /// Backslash-escapes markdown-significant characters in a TEXT node so pasted
-    /// literal text does not re-parse as markdown. Conservative: only a leading
-    /// block marker at the start of the run, plus inline emphasis/code/link
-    /// delimiters, are escaped. Code spans/fences bypass this (they use rawText).
+    private static func isHidden(_ node: Node) -> Bool {
+        node.attrs["hidden"] != nil || node.attrs["css-display"] == "none" || node.attrs["css-visibility"] == "hidden"
+    }
+
+    private static func collectInlineRuns(_ node: Node, formats inherited: Set<String>, destination inheritedDestination: String?, code inheritedCode: Bool, into runs: inout [InlineRun]) {
+        if node.isText {
+            let text = inheritedCode ? node.text : collapseWhitespace(node.text)
+            if !text.isEmpty { runs.append(InlineRun(text: text, formats: inherited, destination: inheritedDestination, code: inheritedCode, literal: false)) }
+            return
+        }
+        if isHidden(node) || ["head", "style", "script", "title", "input"].contains(node.name) { return }
+        let destination = node.name == "a" ? node.attrs["href"].flatMap { $0.isEmpty ? nil : $0 } : inheritedDestination
+        var formats = inherited
+        if ["b", "strong"].contains(node.name) { formats.insert("bold") }
+        if ["i", "em"].contains(node.name) { formats.insert("italic") }
+        if ["s", "del", "strike"].contains(node.name) { formats.insert("strike") }
+        if node.name == "u" { formats.insert("underline") }
+        if node.name == "mark" { formats.insert("highlight") }
+        if let weight = node.attrs["css-font-weight"] {
+            if weight == "bold" || weight == "bolder" || (Int(weight) ?? 0) >= 600 { formats.insert("bold") }
+            else if weight == "normal" || (Int(weight).map { $0 < 600 } ?? false) { formats.remove("bold") }
+        }
+        if let style = node.attrs["css-font-style"] {
+            if style == "italic" || style == "oblique" { formats.insert("italic") }
+            else if style == "normal" { formats.remove("italic") }
+        }
+        let decoration = node.attrs["css-text-decoration"] ?? node.attrs["css-text-decoration-line"] ?? ""
+        if decoration.contains("line-through") { formats.insert("strike") }
+        if decoration.contains("underline"), destination == nil { formats.insert("underline") }
+        let font = node.attrs["css-font-family"] ?? node.attrs["css-font"] ?? ""
+        let code = node.name == "code" || inheritedCode || font.contains("monospace") || font.contains("menlo") || font.contains("courier")
+        if node.name == "br" {
+            runs.append(InlineRun(text: "  \n", formats: [], destination: nil, code: false, literal: true))
+            return
+        }
+        if node.name == "img" {
+            let alt = escapeMarkdown(node.attrs["alt"] ?? "")
+            let text = node.attrs["src"].map { "![\(alt)](\(formatLinkDestination($0)))" } ?? alt
+            runs.append(InlineRun(text: text, formats: formats, destination: destination, code: false, literal: true))
+            return
+        }
+        for child in node.children { collectInlineRuns(child, formats: formats, destination: destination, code: code, into: &runs) }
+    }
+
+    private static func renderFormats(_ runs: [InlineRun], levels: [String]) -> String {
+        guard let level = levels.first else {
+            var merged: [InlineRun] = []
+            for run in runs {
+                if let last = merged.last, last.code == run.code, last.literal == run.literal {
+                    merged[merged.count - 1].text += run.text
+                } else { merged.append(run) }
+            }
+            return merged.map { $0.literal ? $0.text : $0.code ? codeSpan($0.text) : escapeMarkdown($0.text) }.joined()
+        }
+        var groups: [[InlineRun]] = []
+        for run in runs {
+            if let group = groups.last, group.last?.formats.contains(level) == run.formats.contains(level) {
+                groups[groups.count - 1].append(run)
+            } else { groups.append([run]) }
+        }
+        let delimiter = ["bold": "**", "italic": "*", "strike": "~~", "underline": "~", "highlight": "=="][level]!
+        return groups.map { group in
+            let text = renderFormats(group, levels: Array(levels.dropFirst()))
+            return group.first?.formats.contains(level) == true ? wrap(text, delimiter: delimiter) : text
+        }.joined()
+    }
+
+    private static func wrap(_ text: String, delimiter: String) -> String {
+        let core = text.htmlTrimmed
+        guard !core.isEmpty else { return text }
+        let leading = String(text.prefix(while: \.isWhitespace))
+        let trailing = String(text.reversed().prefix(while: \.isWhitespace).reversed())
+        return leading + delimiter + core + delimiter + trailing
+    }
+
+    private static func longestBacktickRun(_ text: String) -> Int {
+        var longest = 0
+        var current = 0
+        for character in text {
+            current = character == "`" ? current + 1 : 0
+            longest = max(longest, current)
+        }
+        return longest
+    }
+
+    private static func codeSpan(_ text: String) -> String {
+        let content = text.replacingOccurrences(of: "\n", with: " ")
+        let delimiter = String(repeating: "`", count: longestBacktickRun(content) + 1)
+        let padding = content.hasPrefix("`") || content.hasSuffix("`") || (content.hasPrefix(" ") && content.hasSuffix(" ") && !content.allSatisfy(\.isWhitespace)) ? " " : ""
+        return delimiter + padding + content + padding + delimiter
+    }
+
     private static func escapeMarkdown(_ s: String) -> String {
         guard !s.isEmpty else { return s }
         let chars = Array(s)
         var out = ""
         var i = 0
-
-        // Leading block marker (treat the run's start as a potential line start).
         if chars[0] == "#" {
             var hashes = 0
             while hashes < chars.count, hashes < 6, chars[hashes] == "#" { hashes += 1 }
@@ -500,12 +581,10 @@ enum HTMLToMarkdownConverter {
                 i = d + 1
             }
         }
-
-        // Inline delimiters, anywhere in the run.
         while i < chars.count {
             let c = chars[i]
             switch c {
-            case "*", "_", "`", "[", "]":
+            case "\\", "*", "_", "`", "[", "]", "<", "~":
                 out.append("\\")
                 out.append(c)
             default:
@@ -515,10 +594,6 @@ enum HTMLToMarkdownConverter {
         }
         return out
     }
-
-    /// Formats a link/image destination. Angle-wraps it when it contains
-    /// whitespace or unbalanced parentheses, which would otherwise break the
-    /// `(dest)` syntax; leaves clean destinations bare.
     private static func formatLinkDestination(_ href: String) -> String {
         let hasWhitespace = href.contains { $0.isWhitespace }
         var depth = 0
@@ -539,10 +614,9 @@ enum HTMLToMarkdownConverter {
         return "<\(safe)>"
     }
 
-    // MARK: - Tree helpers
-
     private static func findCheckbox(_ node: Node) -> Node? {
         for child in node.children {
+            if ["ul", "ol"].contains(child.name) { continue }
             if child.name == "input", child.attrs["type"]?.lowercased() == "checkbox" {
                 return child
             }
@@ -572,18 +646,10 @@ enum HTMLToMarkdownConverter {
         }
         return result
     }
-
-    /// Concatenates the raw (un-collapsed) text of a node's subtree — used for
-    /// code spans and fenced blocks where whitespace is significant.
     private static func rawText(_ node: Node) -> String {
         if node.isText { return node.text }
         return node.children.map(rawText).joined()
     }
-
-    // MARK: - Whitespace & entities
-
-    /// Collapses runs of insignificant whitespace to a single space, preserving
-    /// a single leading/trailing space so inline runs stay separated.
     private static func collapseWhitespace(_ s: String) -> String {
         var out = ""
         var pendingSpace = false
@@ -602,62 +668,70 @@ enum HTMLToMarkdownConverter {
         return out
     }
 
-    private static let namedEntities: [String: String] = [
-        "nbsp": " ", "lt": "<", "gt": ">", "quot": "\"",
-        "apos": "'", "amp": "&"
-    ]
-
-    /// Decodes named entities plus numeric (`&#NNN;`) and hex (`&#xHH;`/`&#XHH;`)
-    /// character references. Malformed or unknown references are left verbatim.
-    private static func decodeHTMLEntities(_ s: String) -> String {
-        guard s.contains("&") else { return s }
-        let chars = Array(s)
-        let n = chars.count
-        var out = ""
-        var i = 0
-        while i < n {
-            guard chars[i] == "&", let semi = findSemicolon(chars, from: i + 1, max: 32) else {
-                out.append(chars[i])
-                i += 1
+    private static func decodeHTMLEntities(_ text: String, inAttribute: Bool = false) -> String {
+        guard text.contains("&") else { return text }
+        let input = Array(text)
+        var result = ""
+        var position = 0
+        while position < input.count {
+            guard input[position] == "&" else {
+                result.append(input[position])
+                position += 1
                 continue
             }
-            let entity = String(chars[(i + 1)..<semi])
-            if entity.hasPrefix("#") {
-                let numPart = entity.dropFirst()
-                let value: UInt32?
-                if let first = numPart.first, first == "x" || first == "X" {
-                    value = UInt32(numPart.dropFirst(), radix: 16)
-                } else {
-                    value = UInt32(numPart)
-                }
-                if let value, let scalar = Unicode.Scalar(value) {
-                    out.append(Character(scalar))
-                    i = semi + 1
+            var end = position + 1
+            if end < input.count, input[end] == "#" {
+                end += 1
+                let hexadecimal = end < input.count && (input[end] == "x" || input[end] == "X")
+                if hexadecimal { end += 1 }
+                let firstDigit = end
+                while end < input.count, input[end].isASCII,
+                      hexadecimal ? input[end].isHexDigit : input[end].isNumber { end += 1 }
+                if end > firstDigit {
+                    let number = UInt32(String(input[firstDigit..<end]), radix: hexadecimal ? 16 : 10) ?? 0xFFFD
+                    result.unicodeScalars.append(numericReference(number))
+                    position = end < input.count && input[end] == ";" ? end + 1 : end
                     continue
                 }
-            } else if let rep = namedEntities[entity] ?? namedEntities[entity.lowercased()] {
-                out.append(rep)
-                i = semi + 1
-                continue
+            } else {
+                while end < input.count, end - position <= 32, input[end].isASCII,
+                      input[end].isLetter || input[end].isNumber { end += 1 }
+                if end < input.count, input[end] == ";" { end += 1 }
+                var matched = false
+                while end > position + 1 {
+                    let name = String(input[(position + 1)..<end])
+                    if let replacement = HTMLNamedCharacterReferences.values[name] {
+                        let ambiguous = !name.hasSuffix(";") && end < input.count
+                            && (input[end].isLetter || input[end].isNumber || input[end] == "=")
+                        if !inAttribute || !ambiguous {
+                            result += replacement
+                            position = end
+                            matched = true
+                            break
+                        }
+                    }
+                    end -= 1
+                }
+                if matched { continue }
             }
-            out.append(chars[i])
-            i += 1
+            result.append("&")
+            position += 1
         }
-        return out
+        return result
     }
 
-    /// Index of the next `;` within `max` characters, or `nil` if a stray `&`/`<`
-    /// (which cannot appear inside a well-formed reference) is hit first.
-    private static func findSemicolon(_ chars: [Character], from: Int, max: Int) -> Int? {
-        var j = from
-        let limit = Swift.min(chars.count, from + max)
-        while j < limit {
-            if chars[j] == ";" { return j }
-            if chars[j] == "&" || chars[j] == "<" { return nil }
-            j += 1
-        }
-        return nil
+    private static func numericReference(_ value: UInt32) -> Unicode.Scalar {
+        let replacements: [UInt32: UInt32] = [
+            0x80: 0x20AC, 0x82: 0x201A, 0x83: 0x0192, 0x84: 0x201E, 0x85: 0x2026,
+            0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02C6, 0x89: 0x2030, 0x8A: 0x0160,
+            0x8B: 0x2039, 0x8C: 0x0152, 0x8E: 0x017D, 0x91: 0x2018, 0x92: 0x2019,
+            0x93: 0x201C, 0x94: 0x201D, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+            0x98: 0x02DC, 0x99: 0x2122, 0x9A: 0x0161, 0x9B: 0x203A, 0x9C: 0x0153,
+            0x9E: 0x017E, 0x9F: 0x0178
+        ]
+        return Unicode.Scalar(replacements[value] ?? (value == 0 ? 0xFFFD : value)) ?? "\u{FFFD}"
     }
+
 }
 
 private extension String {
