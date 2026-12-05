@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 @MainActor
@@ -13,3 +14,4 @@ enum AttributedTextToMarkdownConverter {
         return markdown
     }
 }
+#endif

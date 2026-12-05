@@ -15,7 +15,11 @@
 //  shows what those look like.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 // MARK: - @font(size: 18){…}  — container, font composition

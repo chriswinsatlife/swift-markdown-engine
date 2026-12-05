@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextView+UndoGuard.swift
 //  MarkdownEngine
@@ -40,3 +41,4 @@ extension NativeTextView {
         }
     }
 }
+#endif

@@ -7,7 +7,11 @@
 //  Image embed (`![[...]]`) styling and layout.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 extension MarkdownStyler {

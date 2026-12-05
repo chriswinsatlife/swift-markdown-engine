@@ -7,7 +7,11 @@
 
 // Handles Markdown typing shortcuts, like continuing lists and keeping block
 // LaTeX on its own line while you type.
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 
 enum MarkdownInputHandler {
 

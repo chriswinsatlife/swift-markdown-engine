@@ -8,7 +8,11 @@
 //  when the caret is outside the table.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 extension MarkdownStyler {
@@ -424,7 +428,7 @@ extension MarkdownStyler {
         let pointSize = baseFont.pointSize
         let codeFont = NSFont.monospacedSystemFont(ofSize: pointSize, weight: .regular)
         let startFont = header
-            ? (NSFont(descriptor: descriptor.withSymbolicTraits(.bold), size: pointSize) ?? baseFont)
+            ? (NSFont(descriptor: (descriptor.withSymbolicTraits(.bold) as NSFontDescriptor?) ?? descriptor, size: pointSize) ?? baseFont)
             : baseFont
         let out = NSMutableAttributedString()
         var extensionsByID: [String: any MarkdownExtension] = [:]
@@ -453,7 +457,7 @@ extension MarkdownStyler {
         case .italic: traits.insert(.italic)
         case .boldItalic: traits.formUnion([.bold, .italic])
         }
-        return NSFont(descriptor: baseDescriptor.withSymbolicTraits(traits), size: pointSize) ?? current
+        return NSFont(descriptor: (baseDescriptor.withSymbolicTraits(traits) as NSFontDescriptor?) ?? baseDescriptor, size: pointSize) ?? current
     }
 
     /// Walk the inline AST into marker-stripped runs; LaTeX as attachments, links/embeds emitted raw.

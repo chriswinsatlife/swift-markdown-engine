@@ -12,7 +12,11 @@
 //  reaches into the host app for any of these concerns.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 // MARK: - Wiki Links

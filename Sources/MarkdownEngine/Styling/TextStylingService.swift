@@ -7,7 +7,11 @@
 
 // Applies base text styling and refreshes only changed sections so editing
 // stays smooth while Markdown formatting updates.
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 struct TextStylingService {
@@ -69,6 +73,7 @@ struct TextStylingService {
         configuration: MarkdownEditorConfiguration = .default
     ) -> [NSRange] {
         let paragraphs = normalize(paragraphCandidates)
+        let storage: NSTextStorage? = textView.textStorage
 
         textView.typingAttributes = makeBaseTypingAttributes(
             font: baseFont,
@@ -140,11 +145,11 @@ struct TextStylingService {
         var spellMs = Double(DispatchTime.now().uptimeNanoseconds - spellT0) / 1_000_000
         let attrT0 = DispatchTime.now().uptimeNanoseconds
         for (groupIndex, group) in groups.enumerated() {
-            textView.textStorage?.beginEditing()
+            storage?.beginEditing()
             let groupSpellT0 = DispatchTime.now().uptimeNanoseconds
             for disabledRange in spellingDisabledRanges
             where groups.count == 1 || editingGroup(for: disabledRange, in: groups) == groupIndex {
-                textView.textStorage?.addAttribute(.spellingState, value: 0, range: disabledRange)
+                storage?.addAttribute(.spellingState, value: 0, range: disabledRange)
             }
             spellMs += Double(DispatchTime.now().uptimeNanoseconds - groupSpellT0) / 1_000_000
             applyStyledRanges(
@@ -155,15 +160,17 @@ struct TextStylingService {
                     .foregroundColor: configuration.theme.bodyText,
                     .paragraphStyle: paragraphStyle
                 ],
-                to: textView.textStorage
+                to: storage
             )
-            textView.textStorage?.endEditing()
+            storage?.endEditing()
         }
         let attrMs = Double(DispatchTime.now().uptimeNanoseconds - attrT0) / 1_000_000
         // No ensureLayout here:
         let evlT0 = DispatchTime.now().uptimeNanoseconds
         textView.setNeedsDisplay(textView.visibleRect)
+#if os(macOS)
         (textView as? NativeTextView)?.ensureVisibleLayout()
+#endif
         let evlMs = Double(DispatchTime.now().uptimeNanoseconds - evlT0) / 1_000_000
         PerfTrace.note { "  restyle split: styleAttrs=\(String(format: "%.2f", styleMs))ms spell=\(String(format: "%.2f", spellMs))ms attrApply(paras=\(paragraphs.count))=\(String(format: "%.2f", attrMs))ms ensureVisLayout=\(String(format: "%.2f", evlMs))ms" }
         return wideTableAnchorRanges

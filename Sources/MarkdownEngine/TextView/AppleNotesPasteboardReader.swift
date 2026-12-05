@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 @MainActor
@@ -117,3 +118,4 @@ enum AppleNotesPasteboardReader {
         return result
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 extension NativeTextView {
@@ -35,3 +36,4 @@ extension NativeTextView {
                                                      tableRange: tableRange, in: storage.string as NSString)
     }
 }
+#endif

@@ -5,7 +5,11 @@
 //  Created by Luca Chen on 16.03.26.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import CoreGraphics
 
 /// Parsed `![[name|optional-id|optional-width]]` reference.

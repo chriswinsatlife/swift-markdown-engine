@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextView+LinkSyntaxClick.swift
 //  MarkdownEngine
@@ -61,3 +62,4 @@ extension NativeTextView {
         setSelectedRange(NSRange(location: outside, length: 0))
     }
 }
+#endif

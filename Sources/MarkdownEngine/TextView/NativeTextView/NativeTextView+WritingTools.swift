@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextView+WritingTools.swift
 //  MarkdownEngine
@@ -172,3 +173,4 @@ extension NativeTextView {
         redraw(self)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextView+CorrectionUnderlines.swift
 //  MarkdownEngine
@@ -25,3 +26,4 @@ extension NativeTextView {
         controller.perform(remove)
     }
 }
+#endif

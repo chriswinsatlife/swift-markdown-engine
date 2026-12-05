@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextView+FileDrop.swift
 //  MarkdownEngine
@@ -286,3 +287,4 @@ struct DraggedFiles {
         }
     }
 }
+#endif

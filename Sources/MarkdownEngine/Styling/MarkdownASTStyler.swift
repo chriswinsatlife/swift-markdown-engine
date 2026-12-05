@@ -17,7 +17,11 @@
 //  bullets, task checkboxes, horizontal rules.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 enum MarkdownASTStyler {
@@ -1074,7 +1078,7 @@ enum MarkdownASTStyler {
 
     private static func adding(_ extra: NSFontDescriptor.SymbolicTraits, to font: NSFont) -> NSFont {
         let merged = font.fontDescriptor.symbolicTraits.union(extra)
-        return NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(merged), size: font.pointSize) ?? font
+        return NSFont(descriptor: (font.fontDescriptor.withSymbolicTraits(merged) as NSFontDescriptor?) ?? font.fontDescriptor, size: font.pointSize) ?? font
     }
 
     private static func content(of markers: [NSRange]) -> NSRange {

@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  TextListMarkdown.swift
 //  MarkdownEngine
@@ -62,3 +63,4 @@ enum TextListMarkdown {
         return line
     }
 }
+#endif

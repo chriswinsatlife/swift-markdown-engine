@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextView+Accessibility.swift
 //  MarkdownEngine
@@ -24,3 +25,4 @@ extension NativeTextView {
         return visible.isNull ? full : visible
     }
 }
+#endif

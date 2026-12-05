@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  EditorFileDrop.swift
 //  MarkdownEngine
@@ -41,3 +42,4 @@ public struct EditorFileDrop {
         self.handOff = handOff
     }
 }
+#endif

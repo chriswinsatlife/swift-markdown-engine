@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextView+ImageResize.swift
 //  MarkdownEngine
@@ -164,3 +165,4 @@ extension NativeTextView {
         layoutBridge?.invalidateDisplay(forCharacterRange: NSRange(location: embedStart, length: content.length + 5))
     }
 }
+#endif

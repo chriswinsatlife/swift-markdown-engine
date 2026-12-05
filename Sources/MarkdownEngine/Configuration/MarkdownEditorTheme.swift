@@ -13,7 +13,11 @@
 //  the colors without touching engine source files.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 // MARK: - Theme

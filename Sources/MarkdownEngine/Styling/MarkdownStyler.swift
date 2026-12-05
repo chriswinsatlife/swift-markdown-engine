@@ -12,7 +12,11 @@
 //   - MarkdownStyler+Latex.swift   (block + inline LaTeX rendering)
 //   - MarkdownStyler+Images.swift  (image embeds / image links)
 //   - MarkdownStyler+Tables.swift  (rendered tables)
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 // MARK: - Styling Context

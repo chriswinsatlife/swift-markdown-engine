@@ -22,7 +22,11 @@
 //  until its closing fence exists).
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 public struct ContainerExtension: MarkdownExtension {

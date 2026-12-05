@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextViewCoordinator+WritingTools.swift
 //  MarkdownEngine
@@ -250,3 +251,4 @@ extension NativeTextViewCoordinator {
         deferredNodeSwitch = nil
     }
 }
+#endif

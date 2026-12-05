@@ -7,7 +7,11 @@
 
 // Makes list editing feel natural by continuing items, handling indentation,
 // and applying spacing/alignment that keeps lists easy to read.
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 
 struct MarkdownLists {
     static func performEdit(_ textView: NSTextView, replace range: NSRange, with string: String) {
@@ -31,7 +35,7 @@ struct MarkdownLists {
         }
 
         guard textView.shouldChangeText(in: safeRange, replacementString: string) else { return }
-        textView.textStorage?.replaceCharacters(in: safeRange, with: string)
+        (textView.textStorage as NSTextStorage?)?.replaceCharacters(in: safeRange, with: string)
         textView.didChangeText()
     }
 

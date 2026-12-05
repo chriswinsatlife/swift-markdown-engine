@@ -7,7 +7,11 @@
 //  Block ($$...$$) and inline ($...$) LaTeX formula rendering.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 extension MarkdownStyler {

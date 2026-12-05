@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextViewContainer.swift
 //  MarkdownEngine
@@ -245,3 +246,4 @@ extension NSView {
         return convert(rect, to: clip)
     }
 }
+#endif

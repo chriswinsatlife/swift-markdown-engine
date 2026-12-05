@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextViewCoordinator+WikiLinkSnapback.swift
 //  MarkdownEngine
@@ -78,3 +79,4 @@ extension NativeTextViewCoordinator {
         return NSRange(location: content.location, length: bar.location - content.location)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextView+HangingCaret.swift
 //  MarkdownEngine
@@ -216,3 +217,4 @@ extension NativeTextView {
         return CGRect(x: frame.minX, y: frame.minY, width: 0, height: frame.height)
     }
 }
+#endif

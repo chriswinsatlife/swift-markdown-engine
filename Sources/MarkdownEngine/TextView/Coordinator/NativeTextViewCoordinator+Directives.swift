@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  NativeTextViewCoordinator+Directives.swift
 //  MarkdownEngine
@@ -121,3 +122,4 @@ extension NativeTextViewCoordinator {
         DispatchQueue.main.async { self.onDirectiveCompletion?(nil) }
     }
 }
+#endif

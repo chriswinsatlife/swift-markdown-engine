@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 @MainActor
@@ -67,3 +68,4 @@ enum MarkdownPasteboardReader {
         return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
     }
 }
+#endif

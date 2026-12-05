@@ -1,3 +1,4 @@
+#if os(macOS)
 //
 //  WritingToolsEditTrackerFix.swift
 //  MarkdownEngine
@@ -112,3 +113,4 @@ enum WritingToolsEditTrackerFix {
         return history
     }
 }
+#endif

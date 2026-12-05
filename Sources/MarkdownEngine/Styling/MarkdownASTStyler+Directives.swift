@@ -26,7 +26,11 @@
 //  restyle its own body at worst.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 extension MarkdownASTStyler {
@@ -195,10 +199,17 @@ extension MarkdownASTStyler {
         let attributed = NSAttributedString(string: string, attributes: [.font: font])
         let size = attributed.size()
         guard size.width > 0, size.height > 0 else { return nil }
+#if os(macOS)
         let image = NSImage(size: CGSize(width: ceil(size.width), height: ceil(size.height)))
         image.lockFocus()
         attributed.draw(at: .zero)
         image.unlockFocus()
+#else
+        let image = NSImage(size: CGSize(width: ceil(size.width), height: ceil(size.height)), flipped: true) { _ in
+            attributed.draw(at: .zero)
+            return true
+        }
+#endif
         glyphCache.setObject(image, forKey: key)
         return image
     }

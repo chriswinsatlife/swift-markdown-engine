@@ -6,7 +6,11 @@
 //
 
 // Small helper values for heading size/spacing, plus shared text measurements.
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 
 enum HeadingHelpers {
 

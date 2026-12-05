@@ -12,7 +12,11 @@
 //  these functions so their rects can't drift apart.
 //
 
+#if canImport(AppKit)
 import AppKit
+#else
+import UIKit
+#endif
 
 enum TaskCheckboxGeometry {
 
