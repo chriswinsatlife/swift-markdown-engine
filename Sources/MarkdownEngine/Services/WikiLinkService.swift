@@ -236,6 +236,10 @@ public enum WikiLinkService {
         let probeEnd = min(nsDisplay.length, NSMaxRange(editedRange) + 3)
         let probe = nsDisplay.substring(with: NSRange(location: probeStart, length: probeEnd - probeStart))
         if probe.contains("[[") || probe.contains("]]") { return nil }
+        if previousMetadata.isEmpty {
+            guard nsPrevStorage.length == nsDisplay.length - delta else { return nil }
+            return (displayText, [:])
+        }
 
         // …and no existing link may overlap the edit (old display coordinates;
         // ±3 also rejects edits adjacent to a link's markers).
