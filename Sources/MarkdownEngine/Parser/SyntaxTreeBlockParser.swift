@@ -6,7 +6,7 @@ extension BlockParser {
         let ns = text as NSString
         let length = ns.length
         guard length > 0 else { return [] }
-        let tree = MarkdownSyntaxTree.parseKeepingUnclosedFencesLiteral(text, options: InlineParser.syntaxOptions(for: registry))
+        let tree = MarkdownSyntaxTree.parseKeepingUnclosedFencesLiteral(text, options: InlineParser.syntaxOptions(for: registry), maximumDepth: 1)
 
         var lines: [NSRange] = []
         var cursor = 0
@@ -115,15 +115,15 @@ extension BlockParser {
 
 extension MarkdownSyntaxTree {
 
-    static func parseKeepingUnclosedFencesLiteral(_ text: String, options: MarkdownSyntaxOptions) -> MarkdownSyntaxTree {
+    static func parseKeepingUnclosedFencesLiteral(_ text: String, options: MarkdownSyntaxOptions, maximumDepth: Int = Int.max) -> MarkdownSyntaxTree {
         var source = text
-        var tree = parse(source, options: options)
+        var tree = parse(source, options: options, maximumDepth: maximumDepth)
         var attempts = 0
         while attempts < 64, let opener = firstUnclosedFenceOpener(in: tree, text: source as NSString) {
             let ns = NSMutableString(string: source)
             ns.replaceCharacters(in: opener, with: String(repeating: "\u{2007}", count: opener.length))
             source = ns as String
-            tree = parse(source, options: options)
+            tree = parse(source, options: options, maximumDepth: maximumDepth)
             attempts += 1
         }
         return tree
@@ -150,5 +150,53 @@ extension MarkdownSyntaxTree {
             return NSRange(location: start, length: openingLength)
         }
         return nil
+    }
+}
+
+extension MarkdownTokenizer {
+
+    static func tokensReusingUnchangedBlocks(oldBlocks: [Block], prevTokens: [MarkdownToken], newBlocks: [Block],
+                                             ns: NSString, diff: BufferDiff, registry: ExtensionRegistry) -> [MarkdownToken] {
+        let delta = diff.delta
+        var prefix = 0
+        let shared = min(oldBlocks.count, newBlocks.count)
+        while prefix < shared, oldBlocks[prefix] == newBlocks[prefix], NSMaxRange(newBlocks[prefix].range) <= diff.changeStart {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < shared - prefix {
+            let old = oldBlocks[oldBlocks.count - 1 - suffix]
+            let new = newBlocks[newBlocks.count - 1 - suffix]
+            guard old.range.location >= diff.changeEndOld, old.kind == new.kind,
+                  old.range.location + delta == new.range.location, old.range.length == new.range.length else { break }
+            suffix += 1
+        }
+        let oldPrefixEnd = prefix > 0 ? NSMaxRange(oldBlocks[prefix - 1].range) : 0
+        let oldSuffixStart = suffix > 0 ? oldBlocks[oldBlocks.count - suffix].range.location : Int.max
+        var result: [MarkdownToken] = []
+        result.reserveCapacity(prevTokens.count + 8)
+        for token in prevTokens where NSMaxRange(token.range) <= oldPrefixEnd && token.range.location < oldPrefixEnd {
+            result.append(token)
+        }
+        if prefix <= newBlocks.count - 1 - suffix {
+            for index in prefix ... (newBlocks.count - 1 - suffix) {
+                let block = newBlocks[index]
+                let relative = cachedBlockTokens(kind: block.kind, sub: ns.substring(with: block.range), registry: registry)
+                result.append(contentsOf: relative.map { $0.movedForward(by: block.range.location) })
+            }
+        }
+        if suffix > 0 {
+            for token in prevTokens where token.range.location >= oldSuffixStart {
+                result.append(token.movedForward(by: delta))
+            }
+        }
+        return result
+    }
+}
+
+extension MarkdownToken {
+    func movedForward(by delta: Int) -> MarkdownToken {
+        func move(_ range: NSRange) -> NSRange { NSRange(location: range.location + delta, length: range.length) }
+        return MarkdownToken(kind: kind, range: move(range), contentRange: move(contentRange), markerRanges: markerRanges.map(move))
     }
 }

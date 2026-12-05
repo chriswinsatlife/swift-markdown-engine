@@ -130,6 +130,12 @@ final class DocumentParseState {
                 newChars: newChars, blocks: resolvedBlocks, ns: ns, diff: diff, registry: registry
             )?.tokens
         }
+        if newTokens == nil, wasValid, let diff, registry.blockEntries.isEmpty {
+            newTokens = MarkdownTokenizer.tokensReusingUnchangedBlocks(
+                oldBlocks: prevBlocks, prevTokens: prevTokens, newBlocks: resolvedBlocks,
+                ns: ns, diff: diff, registry: registry
+            )
+        }
         let resolvedTokens = newTokens ?? MarkdownTokenizer.fullTokens(blocks: resolvedBlocks, ns: ns, registry: registry)
         let tTokens = DispatchTime.now().uptimeNanoseconds
         PerfTrace.note {

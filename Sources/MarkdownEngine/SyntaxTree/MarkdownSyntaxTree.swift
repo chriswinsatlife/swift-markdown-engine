@@ -92,9 +92,14 @@ public struct MarkdownSyntaxTree: Sendable {
     }
 
     public static func parse(_ text: String, options: MarkdownSyntaxOptions = .githubFlavored) -> MarkdownSyntaxTree {
+        parse(text, options: options, maximumDepth: Int.max)
+    }
+
+    static func parse(_ text: String, options: MarkdownSyntaxOptions, maximumDepth: Int) -> MarkdownSyntaxTree {
         var source = text
         let utf8Count = source.utf8.count
-        let utf16Offsets = utf16OffsetsByUTF8Offset(source)
+        let length = (text as NSString).length
+        let utf16Offsets: [Int32]? = utf8Count == length ? nil : utf16OffsetsByUTF8Offset(source)
         let result: MarkdownSyntaxParseResult = source.withUTF8 { buffer in
             markdown_syntax_parse(buffer.baseAddress, buffer.count, options.rawValue)
         }
@@ -106,19 +111,33 @@ public struct MarkdownSyntaxTree: Sendable {
             let slice = UnsafeBufferPointer(rebasing: strings[Int(record.string_start) ..< Int(record.string_start + record.string_length)])
             return String(decoding: slice, as: UTF8.self)
         }
+        func utf16Offset(_ utf8Offset: UInt32) -> Int {
+            let clamped = min(Int(utf8Offset), utf8Count)
+            guard let utf16Offsets else { return clamped }
+            return Int(utf16Offsets[clamped])
+        }
         func utf16Range(_ record: MarkdownSyntaxRecord) -> NSRange {
-            let start = Int(utf16Offsets[min(Int(record.start), utf8Count)])
-            let end = Int(utf16Offsets[min(Int(record.end), utf8Count)])
+            let start = utf16Offset(record.start)
+            let end = utf16Offset(record.end)
             return NSRange(location: start, length: max(0, end - start))
         }
 
-        let length = (text as NSString).length
         var nodes = [MarkdownSyntaxNode(kind: .document, range: NSRange(location: 0, length: length), parent: -1, children: [])]
         var stack = [0]
+        var skippedDepth = 0
         var index = 0
         while index < records.count {
             let record = records[index]
             index += 1
+            if skippedDepth > 0 || (stack.count > maximumDepth && record.record_type != 2) {
+                if record.record_type == 1 {
+                    skippedDepth += 1
+                    while index < records.count, records[index].record_type == 14 || records[index].record_type == 15 { index += 1 }
+                } else if record.record_type == 2 {
+                    skippedDepth -= 1
+                }
+                continue
+            }
             let range = utf16Range(record)
             func append(_ kind: MarkdownSyntaxKind) -> Int {
                 let parent = stack.last ?? 0
