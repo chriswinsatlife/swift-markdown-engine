@@ -136,23 +136,29 @@ struct TextStylingService {
             layoutBridge?.removeTemporaryAttribute(.spellingState, forCharacterRange: disabledRange)
         }
 
-        textView.textStorage?.beginEditing()
-        for disabledRange in spellingDisabledRanges {
-            textView.textStorage?.addAttribute(.spellingState, value: 0, range: disabledRange)
-        }
-        let spellMs = Double(DispatchTime.now().uptimeNanoseconds - spellT0) / 1_000_000
+        let groups = editingGroups(paragraphs)
+        var spellMs = Double(DispatchTime.now().uptimeNanoseconds - spellT0) / 1_000_000
         let attrT0 = DispatchTime.now().uptimeNanoseconds
-        applyStyledRanges(
-            styledRanges,
-            paragraphs: paragraphs,
-            baseAttributes: [
-                .font: baseFont,
-                .foregroundColor: configuration.theme.bodyText,
-                .paragraphStyle: paragraphStyle
-            ],
-            to: textView.textStorage
-        )
-        textView.textStorage?.endEditing()
+        for (groupIndex, group) in groups.enumerated() {
+            textView.textStorage?.beginEditing()
+            let groupSpellT0 = DispatchTime.now().uptimeNanoseconds
+            for disabledRange in spellingDisabledRanges
+            where groups.count == 1 || editingGroup(for: disabledRange, in: groups) == groupIndex {
+                textView.textStorage?.addAttribute(.spellingState, value: 0, range: disabledRange)
+            }
+            spellMs += Double(DispatchTime.now().uptimeNanoseconds - groupSpellT0) / 1_000_000
+            applyStyledRanges(
+                styledRanges,
+                paragraphs: group.paragraphs,
+                baseAttributes: [
+                    .font: baseFont,
+                    .foregroundColor: configuration.theme.bodyText,
+                    .paragraphStyle: paragraphStyle
+                ],
+                to: textView.textStorage
+            )
+            textView.textStorage?.endEditing()
+        }
         let attrMs = Double(DispatchTime.now().uptimeNanoseconds - attrT0) / 1_000_000
         // No ensureLayout here:
         let evlT0 = DispatchTime.now().uptimeNanoseconds
@@ -197,6 +203,47 @@ struct TextStylingService {
                 }
             }
         }
+    }
+
+    struct EditingGroup {
+        let paragraphs: [NSRange]
+        let bounds: NSRange
+    }
+
+    static let maximumEditingGroups = 8
+    static let editingGroupGap = 4096
+
+    static func editingGroups(_ paragraphs: [NSRange]) -> [EditingGroup] {
+        guard paragraphs.count > 1 else {
+            return paragraphs.map { EditingGroup(paragraphs: [$0], bounds: $0) }
+        }
+        let byStart = paragraphs.indices.sorted {
+            paragraphs[$0].location == paragraphs[$1].location ? $0 < $1 : paragraphs[$0].location < paragraphs[$1].location
+        }
+        var members: [[Int]] = []
+        var bounds: [NSRange] = []
+        for index in byStart {
+            let paragraph = paragraphs[index]
+            if let last = bounds.last, paragraph.location <= NSMaxRange(last) + editingGroupGap {
+                members[members.count - 1].append(index)
+                bounds[bounds.count - 1] = NSUnionRange(last, paragraph)
+            } else {
+                members.append([index])
+                bounds.append(paragraph)
+            }
+        }
+        guard members.count > 1, members.count <= maximumEditingGroups else {
+            let all = paragraphs.dropFirst().reduce(paragraphs[0]) { NSUnionRange($0, $1) }
+            return [EditingGroup(paragraphs: paragraphs, bounds: all)]
+        }
+        return zip(members, bounds).map { indices, bound in
+            EditingGroup(paragraphs: indices.sorted().map { paragraphs[$0] }, bounds: bound)
+        }
+    }
+
+    static func editingGroup(for range: NSRange, in groups: [EditingGroup]) -> Int {
+        groups.firstIndex { NSIntersectionRange($0.bounds, range).length > 0
+            || (range.length == 0 && NSLocationInRange(range.location, $0.bounds)) } ?? 0
     }
 
     /// Which styled ranges reach which paragraph, in original range order per paragraph.
