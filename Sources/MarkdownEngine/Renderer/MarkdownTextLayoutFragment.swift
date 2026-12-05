@@ -93,7 +93,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     /// (measured), so reaching down anywhere else would push the text below.
     override var layoutFragmentFrame: CGRect {
         let frame = super.layoutFragmentFrame
-        guard isLastInDocument, let reach = imageReach, reach > frame.height else { return frame }
+        guard let reach = imageReach, reach > frame.height, isLastInDocument else { return frame }
         return CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: reach)
     }
 
