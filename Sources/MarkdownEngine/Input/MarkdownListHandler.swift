@@ -39,6 +39,8 @@ struct MarkdownLists {
         let selection = textView.selectedRange
         #endif
         (textView.textStorage as NSTextStorage?)?.replaceCharacters(in: safeRange, with: string)
+        moveAutoInsertedClosers(textView, replacing: safeRange, insertedLength: (string as NSString).length,
+                                resultingLength: (textView.string as NSString).length)
         #if os(iOS)
         let insertedLength = (string as NSString).length
         if selection.location >= NSMaxRange(safeRange) {
@@ -122,6 +124,21 @@ struct MarkdownLists {
     /// keystroke's existing parse). `nil` — direct callers without a parse —
     /// falls back to deriving it here, which walks the whole document.
     static func handleInsertion(textView: NSTextView, affectedCharRange: NSRange, replacementString: String?, isInsideCodeBlock: Bool? = nil) -> Bool {
+        discardAutoInsertedClosersAfterUntrackedEdits(textView)
+        if let replacementString, typeOverAutoInsertedCloser(textView, range: affectedCharRange, replacement: replacementString) {
+            return false
+        }
+        let keystrokeProceeds = handleInsertionApplyingShortcuts(textView: textView, affectedCharRange: affectedCharRange,
+                                                                 replacementString: replacementString, isInsideCodeBlock: isInsideCodeBlock)
+        if keystrokeProceeds {
+            let insertedLength = ((replacementString ?? "") as NSString).length
+            moveAutoInsertedClosers(textView, replacing: affectedCharRange, insertedLength: insertedLength,
+                                    resultingLength: (textView.string as NSString).length - affectedCharRange.length + insertedLength)
+        }
+        return keystrokeProceeds
+    }
+
+    private static func handleInsertionApplyingShortcuts(textView: NSTextView, affectedCharRange: NSRange, replacementString: String?, isInsideCodeBlock: Bool?) -> Bool {
         guard let replacementString = replacementString else { return true }
 
         // Fast path: plain characters never trigger list/pair/arrow handling.
@@ -139,6 +156,7 @@ struct MarkdownLists {
         func insertAutoPair(open openChar: String, close closeChar: String) -> Bool {
             let insertionLocation = affectedCharRange.location
             MarkdownLists.performEdit(textView, replace: affectedCharRange, with: "\(openChar)\(closeChar)")
+            recordAutoInsertedCloser(textView, at: insertionLocation + (openChar as NSString).length)
             textView.setSelectedRange(NSRange(location: insertionLocation + openChar.count, length: 0))
             return false
         }
@@ -182,6 +200,8 @@ struct MarkdownLists {
                         // If the char to the right is not "]" (e.g. newline), do not delete it.
                         MarkdownLists.performEdit(textView, replace: affectedCharRange, with: "[]]")
                     }
+                    recordAutoInsertedCloser(textView, at: insertionLocation + 1)
+                    recordAutoInsertedCloser(textView, at: insertionLocation + 2)
                     textView.setSelectedRange(NSRange(location: insertionLocation + 1, length: 0))
                     return false
                 }
