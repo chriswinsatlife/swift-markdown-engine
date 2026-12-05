@@ -1,0 +1,248 @@
+import Foundation
+import MarkdownSyntaxParserFFI
+
+public struct MarkdownSyntaxOptions: OptionSet, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+
+    public static let tables = MarkdownSyntaxOptions(rawValue: 1)
+    public static let footnotes = MarkdownSyntaxOptions(rawValue: 2)
+    public static let strikethrough = MarkdownSyntaxOptions(rawValue: 4)
+    public static let taskLists = MarkdownSyntaxOptions(rawValue: 8)
+    public static let frontMatter = MarkdownSyntaxOptions(rawValue: 16)
+    public static let math = MarkdownSyntaxOptions(rawValue: 32)
+    public static let blockQuoteAlerts = MarkdownSyntaxOptions(rawValue: 64)
+    public static let wikiLinks = MarkdownSyntaxOptions(rawValue: 128)
+    public static let autolinkLiterals = MarkdownSyntaxOptions(rawValue: 256)
+
+    public static let githubFlavored: MarkdownSyntaxOptions = [.tables, .footnotes, .strikethrough, .taskLists, .autolinkLiterals]
+}
+
+public enum MarkdownTableAlignment: Equatable, Sendable {
+    case none, left, center, right
+}
+
+public enum MarkdownLinkKind: Equatable, Sendable {
+    case inline, reference, referenceUnknown, collapsed, collapsedUnknown, shortcut, shortcutUnknown, autolink, email, wikiLink, wikiLinkWithLabel
+}
+
+public enum MarkdownSyntaxKind: Equatable, Sendable {
+    case document
+    case paragraph
+    case heading(level: Int)
+    case blockQuote(alert: Int)
+    case codeBlock(fenced: Bool, info: String)
+    case htmlBlock
+    case list(ordered: Bool, start: Int)
+    case item
+    case footnoteDefinition(label: String)
+    case definitionList
+    case definitionListTitle
+    case definitionListDefinition
+    case table(alignments: [MarkdownTableAlignment])
+    case tableHead
+    case tableRow
+    case tableCell
+    case emphasis
+    case strong
+    case strikethrough
+    case superscript
+    case `subscript`
+    case link(kind: MarkdownLinkKind, destination: String, title: String)
+    case image(kind: MarkdownLinkKind, destination: String, title: String)
+    case frontMatter(pluses: Bool)
+    case text(String)
+    case code(String)
+    case html(String)
+    case inlineHTML(String)
+    case softBreak
+    case hardBreak
+    case thematicBreak
+    case taskMarker(checked: Bool)
+    case footnoteReference(label: String)
+    case inlineMath(String)
+    case displayMath(String)
+
+    public var isContainer: Bool {
+        switch self {
+        case .text, .code, .html, .inlineHTML, .softBreak, .hardBreak, .thematicBreak, .taskMarker, .footnoteReference, .inlineMath, .displayMath:
+            return false
+        default:
+            return true
+        }
+    }
+}
+
+public struct MarkdownSyntaxNode: Equatable, Sendable {
+    public let kind: MarkdownSyntaxKind
+    public internal(set) var range: NSRange
+    public let parent: Int
+    public internal(set) var children: [Int]
+}
+
+public struct MarkdownSyntaxTree: Sendable {
+    public let nodes: [MarkdownSyntaxNode]
+    public let length: Int
+
+    public var root: MarkdownSyntaxNode { nodes[0] }
+
+    public func children(of index: Int) -> [MarkdownSyntaxNode] {
+        nodes[index].children.map { nodes[$0] }
+    }
+
+    public static func parse(_ text: String, options: MarkdownSyntaxOptions = .githubFlavored) -> MarkdownSyntaxTree {
+        var source = text
+        let utf8Count = source.utf8.count
+        let utf16Offsets = utf16OffsetsByUTF8Offset(source)
+        let result: MarkdownSyntaxParseResult = source.withUTF8 { buffer in
+            markdown_syntax_parse(buffer.baseAddress, buffer.count, options.rawValue)
+        }
+        defer { markdown_syntax_parse_result_free(result) }
+        let records = UnsafeBufferPointer(start: result.records, count: result.record_count)
+        let strings = UnsafeBufferPointer(start: result.strings, count: result.strings_length)
+        func string(_ record: MarkdownSyntaxRecord) -> String {
+            guard record.string_length > 0 else { return "" }
+            let slice = UnsafeBufferPointer(rebasing: strings[Int(record.string_start) ..< Int(record.string_start + record.string_length)])
+            return String(decoding: slice, as: UTF8.self)
+        }
+        func utf16Range(_ record: MarkdownSyntaxRecord) -> NSRange {
+            let start = Int(utf16Offsets[min(Int(record.start), utf8Count)])
+            let end = Int(utf16Offsets[min(Int(record.end), utf8Count)])
+            return NSRange(location: start, length: max(0, end - start))
+        }
+
+        let length = (text as NSString).length
+        var nodes = [MarkdownSyntaxNode(kind: .document, range: NSRange(location: 0, length: length), parent: -1, children: [])]
+        var stack = [0]
+        var index = 0
+        while index < records.count {
+            let record = records[index]
+            index += 1
+            let range = utf16Range(record)
+            func append(_ kind: MarkdownSyntaxKind) -> Int {
+                let parent = stack.last ?? 0
+                nodes.append(MarkdownSyntaxNode(kind: kind, range: range, parent: parent, children: []))
+                let created = nodes.count - 1
+                nodes[parent].children.append(created)
+                return created
+            }
+            switch record.record_type {
+            case 1:
+                var kind = startKind(record, string: string(record))
+                if case .table = kind {
+                    var alignments: [MarkdownTableAlignment] = []
+                    while index < records.count, records[index].record_type == 14 {
+                        alignments.append(tableAlignment(records[index].first_value))
+                        index += 1
+                    }
+                    kind = .table(alignments: alignments)
+                }
+                if index < records.count, records[index].record_type == 15 {
+                    let title = string(records[index])
+                    index += 1
+                    switch kind {
+                    case .link(let linkKind, let destination, _): kind = .link(kind: linkKind, destination: destination, title: title)
+                    case .image(let linkKind, let destination, _): kind = .image(kind: linkKind, destination: destination, title: title)
+                    default: break
+                    }
+                }
+                let created = append(kind)
+                if case .item = kind { nodes[created].range = itemRangeStartingAtMarker(range, text: text as NSString) }
+                stack.append(created)
+            case 2:
+                if stack.count > 1 { stack.removeLast() }
+            case 3: _ = append(.text(string(record)))
+            case 4: _ = append(.code(string(record)))
+            case 5: _ = append(.html(string(record)))
+            case 6: _ = append(.inlineHTML(string(record)))
+            case 7: _ = append(.softBreak)
+            case 8: _ = append(.hardBreak)
+            case 9: _ = append(.thematicBreak)
+            case 10: _ = append(.taskMarker(checked: record.first_value != 0))
+            case 11: _ = append(.footnoteReference(label: string(record)))
+            case 12: _ = append(.inlineMath(string(record)))
+            case 13: _ = append(.displayMath(string(record)))
+            default: break
+            }
+        }
+        return MarkdownSyntaxTree(nodes: nodes, length: length)
+    }
+
+    private static func itemRangeStartingAtMarker(_ range: NSRange, text: NSString) -> NSRange {
+        var start = range.location
+        let end = NSMaxRange(range)
+        while start < end {
+            let character = text.character(at: start)
+            guard character == 0x0A || character == 0x0D else { break }
+            start += 1
+        }
+        return NSRange(location: start, length: end - start)
+    }
+
+    private static func utf16OffsetsByUTF8Offset(_ text: String) -> [Int32] {
+        var offsets = [Int32]()
+        offsets.reserveCapacity(text.utf8.count + 1)
+        var utf16Offset: Int32 = 0
+        for scalar in text.unicodeScalars {
+            let utf8Length = UTF8.width(scalar)
+            for _ in 0 ..< utf8Length { offsets.append(utf16Offset) }
+            utf16Offset += Int32(UTF16.width(scalar))
+        }
+        offsets.append(utf16Offset)
+        return offsets
+    }
+
+    private static func tableAlignment(_ value: UInt32) -> MarkdownTableAlignment {
+        switch value {
+        case 1: return .left
+        case 2: return .center
+        case 3: return .right
+        default: return .none
+        }
+    }
+
+    private static func linkKind(_ value: UInt32) -> MarkdownLinkKind {
+        switch value {
+        case 2: return .reference
+        case 3: return .referenceUnknown
+        case 4: return .collapsed
+        case 5: return .collapsedUnknown
+        case 6: return .shortcut
+        case 7: return .shortcutUnknown
+        case 8: return .autolink
+        case 9: return .email
+        case 10: return .wikiLink
+        case 11: return .wikiLinkWithLabel
+        default: return .inline
+        }
+    }
+
+    private static func startKind(_ record: MarkdownSyntaxRecord, string: String) -> MarkdownSyntaxKind {
+        switch record.tag {
+        case 1: return .paragraph
+        case 2: return .heading(level: Int(record.first_value))
+        case 3: return .blockQuote(alert: Int(record.first_value))
+        case 4: return .codeBlock(fenced: record.first_value != 0, info: string)
+        case 5: return .htmlBlock
+        case 6: return .list(ordered: record.first_value != 0, start: Int(record.second_value))
+        case 7: return .item
+        case 8: return .footnoteDefinition(label: string)
+        case 9: return .table(alignments: [])
+        case 10: return .tableHead
+        case 11: return .tableRow
+        case 12: return .tableCell
+        case 13: return .emphasis
+        case 14: return .strong
+        case 15: return .strikethrough
+        case 16: return .link(kind: linkKind(record.first_value), destination: string, title: "")
+        case 17: return .image(kind: linkKind(record.first_value), destination: string, title: "")
+        case 18: return .frontMatter(pluses: record.first_value != 0)
+        case 19: return .definitionList
+        case 20: return .definitionListTitle
+        case 21: return .definitionListDefinition
+        case 22: return .superscript
+        case 23: return .subscript
+        default: return .paragraph
+        }
+    }
+}

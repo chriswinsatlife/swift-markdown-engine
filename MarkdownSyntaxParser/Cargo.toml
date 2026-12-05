@@ -1,0 +1,18 @@
+[package]
+name = "markdown_syntax_parser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+pulldown-cmark = { path = "vendor/pulldown-cmark", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[workspace]

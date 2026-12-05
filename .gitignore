@@ -15,3 +15,6 @@ DerivedData/
 # Generated documentation
 /docs
 *.doccarchive
+
+# Rust
+/MarkdownSyntaxParser/target

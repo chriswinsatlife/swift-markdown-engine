@@ -28,7 +28,8 @@ let package = Package(
         .package(url: "https://github.com/mgriebling/SwiftMath", .upToNextMinor(from: "1.7.3")),
     ],
     targets: [
-        .target(name: "MarkdownEngine"),
+        .binaryTarget(name: "MarkdownSyntaxParserFFI", path: "Frameworks/MarkdownSyntaxParserFFI.xcframework"),
+        .target(name: "MarkdownEngine", dependencies: ["MarkdownSyntaxParserFFI"]),
         .target(
             name: "MarkdownEngineCodeBlocks",
             dependencies: ["MarkdownEngine"],
