@@ -141,13 +141,26 @@ struct TextStylingService {
             layoutBridge?.removeTemporaryAttribute(.spellingState, forCharacterRange: disabledRange)
         }
 
-        let groups = editingGroups(paragraphs)
+        let baseAttributes: [NSAttributedString.Key: Any] = [
+            .font: baseFont,
+            .foregroundColor: configuration.theme.bodyText,
+            .paragraphStyle: paragraphStyle
+        ]
+        let changedParagraphs = paragraphs.count < maximumParagraphsCompared
+            ? paragraphs.filter { paragraphAttributesChange($0, styledRanges: styledRanges, baseAttributes: baseAttributes, storage: storage) }
+            : paragraphs
+        let unchangedParagraphs = changedParagraphs.count == paragraphs.count ? [] : paragraphs.filter { !changedParagraphs.contains($0) }
+        let appliedSpellingRanges = unchangedParagraphs.isEmpty ? spellingDisabledRanges : spellingDisabledRanges.filter { range in
+            !unchangedParagraphs.contains { range.location >= $0.location && NSMaxRange(range) <= NSMaxRange($0) }
+        }
+
+        let groups = editingGroups(changedParagraphs)
         var spellMs = Double(DispatchTime.now().uptimeNanoseconds - spellT0) / 1_000_000
         let attrT0 = DispatchTime.now().uptimeNanoseconds
         for (groupIndex, group) in groups.enumerated() {
             storage?.beginEditing()
             let groupSpellT0 = DispatchTime.now().uptimeNanoseconds
-            for disabledRange in spellingDisabledRanges
+            for disabledRange in appliedSpellingRanges
             where groups.count == 1 || editingGroup(for: disabledRange, in: groups) == groupIndex {
                 storage?.addAttribute(.spellingState, value: 0, range: disabledRange)
             }
@@ -155,11 +168,7 @@ struct TextStylingService {
             applyStyledRanges(
                 styledRanges,
                 paragraphs: group.paragraphs,
-                baseAttributes: [
-                    .font: baseFont,
-                    .foregroundColor: configuration.theme.bodyText,
-                    .paragraphStyle: paragraphStyle
-                ],
+                baseAttributes: baseAttributes,
                 to: storage
             )
             storage?.endEditing()
@@ -210,6 +219,31 @@ struct TextStylingService {
                 }
             }
         }
+    }
+
+    static let maximumParagraphsCompared = 32
+    static let maximumComparedParagraphLength = 16384
+
+    static func paragraphAttributesChange(
+        _ paragraph: NSRange,
+        styledRanges: [StyledRange],
+        baseAttributes: [NSAttributedString.Key: Any],
+        storage: NSTextStorage?
+    ) -> Bool {
+        guard let storage, paragraph.length > 0, paragraph.length <= maximumComparedParagraphLength,
+              NSMaxRange(paragraph) <= storage.length else { return true }
+        let current = storage.attributedSubstring(from: paragraph)
+        let proposed = NSMutableAttributedString(attributedString: current)
+        proposed.setAttributes(baseAttributes, range: NSRange(location: 0, length: paragraph.length))
+        for (range, attributes) in styledRanges {
+            let clipped = NSIntersectionRange(range, paragraph)
+            guard clipped.length > 0 else { continue }
+            let local = NSRange(location: clipped.location - paragraph.location, length: clipped.length)
+            for (key, value) in attributes {
+                proposed.addAttribute(key, value: value, range: local)
+            }
+        }
+        return !proposed.isEqual(to: current)
     }
 
     struct EditingGroup {
