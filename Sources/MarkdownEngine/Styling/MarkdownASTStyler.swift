@@ -608,15 +608,47 @@ enum MarkdownASTStyler {
     private static func styleAutoLinks(ctx: Ctx, codeRanges: [NSRange], linkRanges: [NSRange], into attrs: inout [StyledRange]) {
         guard let detector = autoLinkDetector else { return }
         for scan in ctx.scanRanges {
-            detector.enumerateMatches(in: ctx.text, range: scan) { match, _, _ in
-                // Skip URLs inside code and inside a markdown/wiki link's own range — a link's
-                // `(url)` must not become a second `.link` region competing with the link itself.
-                guard let match, let url = match.url,
-                      !isInCode(match.range, codeRanges),
-                      !isInCode(match.range, linkRanges) else { return }
-                attrs.append((match.range, [.link: url]))
+            for (range, url) in autoLinkMatches(in: ctx, scan: scan, detector: detector)
+            where !isInCode(range, codeRanges) && !isInCode(range, linkRanges) {
+                attrs.append((range, [.link: url]))
             }
         }
+    }
+
+    private final class AutoLinkMatches {
+        let matches: [(range: NSRange, url: URL)]
+        init(_ matches: [(range: NSRange, url: URL)]) { self.matches = matches }
+    }
+
+    private static let autoLinkCache: NSCache<NSString, AutoLinkMatches> = {
+        let cache = NSCache<NSString, AutoLinkMatches>()
+        cache.countLimit = 4096
+        return cache
+    }()
+
+    static let autoLinkCacheMaximumScanLength = 16_384
+
+    private static func autoLinkMatches(in ctx: Ctx, scan: NSRange, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+        func detect(in text: String, range: NSRange) -> [(range: NSRange, url: URL)] {
+            var found: [(range: NSRange, url: URL)] = []
+            detector.enumerateMatches(in: text, range: range) { match, _, _ in
+                guard let match, let url = match.url else { return }
+                found.append((match.range, url))
+            }
+            return found
+        }
+        guard scan.length > 0, scan.length <= autoLinkCacheMaximumScanLength else {
+            return detect(in: ctx.text, range: scan)
+        }
+        let key = ctx.ns.substring(with: scan) as NSString
+        let relative: [(range: NSRange, url: URL)]
+        if let cached = autoLinkCache.object(forKey: key) {
+            relative = cached.matches
+        } else {
+            relative = detect(in: key as String, range: NSRange(location: 0, length: key.length))
+            autoLinkCache.setObject(AutoLinkMatches(relative), forKey: key)
+        }
+        return relative.map { (NSRange(location: $0.range.location + scan.location, length: $0.range.length), $0.url) }
     }
 
     private static func styleIncompleteLinkBrackets(ctx: Ctx, codeRanges: [NSRange], checkboxRanges: [NSRange], into attrs: inout [StyledRange]) {
