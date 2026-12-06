@@ -322,25 +322,36 @@ public struct ListStyle: Sendable {
     public var helpersEnabled: Bool
     /// Master switch for auto-closing pairs `()`, `{}`, `[]` while typing.
     public var autoClosePairsEnabled: Bool
-    /// Indent (in points) that one nesting level adds to the list item.
     public var indentPerLevel: CGFloat
     /// Maximum nesting level reachable by pressing Tab inside a list.
     public var maximumNestingLevel: Int
     /// Extra line height added on top of the default to give list items room.
     public var extraLineHeight: CGFloat
+    public var markerColumnWidthInEms: CGFloat
+    public var nestingIndentInEms: CGFloat
+    public var bulletScale: CGFloat
+    public var bulletFontName: String
 
     public init(
         helpersEnabled: Bool = true,
         autoClosePairsEnabled: Bool = true,
         indentPerLevel: CGFloat = 27.5,
         maximumNestingLevel: Int = 3,
-        extraLineHeight: CGFloat = 2
+        extraLineHeight: CGFloat = 2,
+        markerColumnWidthInEms: CGFloat = 1.5,
+        nestingIndentInEms: CGFloat = 1.625,
+        bulletScale: CGFloat = 1.5,
+        bulletFontName: String = "ArialMT"
     ) {
         self.helpersEnabled = helpersEnabled
         self.autoClosePairsEnabled = autoClosePairsEnabled
         self.indentPerLevel = indentPerLevel
         self.maximumNestingLevel = maximumNestingLevel
         self.extraLineHeight = extraLineHeight
+        self.markerColumnWidthInEms = markerColumnWidthInEms
+        self.nestingIndentInEms = nestingIndentInEms
+        self.bulletScale = bulletScale
+        self.bulletFontName = bulletFontName
     }
 
     public static let `default` = ListStyle()

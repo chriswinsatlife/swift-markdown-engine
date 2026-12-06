@@ -540,6 +540,9 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
                                              current: activeTokenIndices, previous: preEditActive)
         let isUndoRedo = tv.undoManager?.isUndoing == true || tv.undoManager?.isRedoing == true
         if pendingListStructureEdit || isUndoRedo {
+            if let depthScope = ListGeometry.depthScope(ofEditedRange: safeEditedRange, in: fullText, storage: tv.textStorage) {
+                candidates.append(depthScope)
+            }
             let blocks = parsed.blocks
             let hasOrderedItem: (NSRange) -> Bool = { range in
                 MarkdownStyler.orderedListRegex.firstMatch(in: docString, options: [], range: range) != nil

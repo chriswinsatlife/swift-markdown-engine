@@ -75,7 +75,8 @@ enum MarkdownASTStyler {
             extensionsByID: configuration.extensionsByID,
             wikiLinkID: wikiLinkIDProvider,
             scopedRanges: scopedRanges,
-            orderedDisplayNumbers: computeOrderedDisplayNumbers(blocks: blocks, ns: ns)
+            orderedDisplayNumbers: computeOrderedDisplayNumbers(blocks: blocks, ns: ns),
+            listDepths: ListGeometry.depths(blocks: blocks, ns: ns)
         )
         var attrs: [StyledRange] = []
         for block in blocks where ctx.inScope(block.range) {
@@ -404,7 +405,6 @@ enum MarkdownASTStyler {
 
         // 1. Indent paragraph style (hanging indent so wrapped lines align).
         let wsRange = NSRange(location: item.range.location, length: item.marker.location - item.range.location)
-        let ws = ctx.ns.substring(with: wsRange)
         // Revealed while the caret edits the syntax (same test as the early
         // return below): the raw `- [ ]` stays at full advance.
         let taskRevealed: Bool = {
@@ -452,7 +452,6 @@ enum MarkdownASTStyler {
             }
             return HeadingHelpers.textWidth(ctx.ns.substring(with: markerGroup), font: ctx.baseFont)
         }()
-        let depthIndent = CGFloat(MarkdownLists.indentLevel(from: ws)) * ctx.config.lists.indentPerLevel
         let ps = NSMutableParagraphStyle()
         guard helpers else {
             // Helpers off means NO list indent — but the box is drawn to the
@@ -492,16 +491,35 @@ enum MarkdownASTStyler {
         ps.lineSpacing = 0
         ps.paragraphSpacing = ctx.baseParagraphSpacing
         ps.paragraphSpacingBefore = 0
-        ps.tabStops = []
         ps.defaultTabInterval = ctx.config.lists.indentPerLevel
-        ps.firstLineHeadIndent = ctx.config.lists.indentPerLevel
-        // Wrapped lines hang under the first line's content (indent + marker
-        // width). No checkbox-specific extra: the box is a drawn overlay that
-        // doesn't change text advance, so adding it here (and only here, not to
-        // firstLineHeadIndent) shifted an unchecked task's wrapped lines right
-        // of its first line.
-        ps.headIndent = ctx.config.lists.indentPerLevel + depthIndent + markerWidth
+        let depth = ctx.listDepths[item.marker.location] ?? ListGeometry.depth(ofItemLineAt: item.range.location, in: ctx.ns)
+        let column = ListGeometry.markerColumnWidth(for: ctx.baseFont, style: ctx.config.lists)
+        let columnStart = CGFloat(depth) * ListGeometry.nestingIndent(for: ctx.baseFont, style: ctx.config.lists)
+        let lead = item.ordered && item.checkbox == nil ? max(0, column - markerWidth) : 0
+        let markerStart = columnStart + lead
+        var tabCount = 0
+        var markerX = markerStart
+        for index in wsRange.location ..< NSMaxRange(wsRange) where ctx.ns.character(at: index) == 0x09 {
+            tabCount += 1
+        }
+        if tabCount > 0 {
+            ps.tabStops = (1 ... tabCount).map {
+                NSTextTab(textAlignment: .left, location: $0 == tabCount ? markerStart : columnStart * CGFloat($0) / CGFloat(tabCount))
+            }
+            ps.firstLineHeadIndent = 0
+        } else {
+            ps.tabStops = []
+            let whitespaceWidth = wsRange.length > 0 ? HeadingHelpers.textWidth(ctx.ns.substring(with: wsRange), font: ctx.baseFont) : 0
+            ps.firstLineHeadIndent = max(0, markerStart - whitespaceWidth)
+            markerX = max(markerStart, whitespaceWidth)
+        }
+        let markerGap = max(0, column - lead - markerWidth)
+        ps.headIndent = markerX + markerWidth + markerGap
+        if item.marker.length > 0 { attrs.append((item.marker, [.listDepth: depth])) }
         attrs.append((line, [.paragraphStyle: ps]))
+        if markerGap > 0, !item.ordered, item.marker.length > 0 {
+            attrs.append((NSRange(location: NSMaxRange(item.marker) - 1, length: 1), [.kern: markerGap]))
+        }
 
         // 2. Marker decoration (suppressed while the caret edits the syntax).
         if let box = item.checkbox {
@@ -747,6 +765,7 @@ enum MarkdownASTStyler {
         let wikiLinkID: (NSRange) -> String?
         let scopedRanges: [NSRange]?
         let orderedDisplayNumbers: [Int: Int]
+        let listDepths: [Int: Int]
 
         /// True when a non-empty selection overlaps `range` — the selection
         /// counterpart of `isActive` for elements that reveal on select.

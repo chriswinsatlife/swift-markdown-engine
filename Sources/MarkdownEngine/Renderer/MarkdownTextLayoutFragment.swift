@@ -910,12 +910,13 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         let nsContext = NSGraphicsContext(cgContext: context, flipped: true)
         NSGraphicsContext.current = nsContext
 
-        let theme = (textLayoutManager?.textContainer?.textView as? NativeTextView)?
-            .configuration.theme ?? .default
+        let configuration = (textLayoutManager?.textContainer?.textView as? NativeTextView)?.configuration ?? .default
+        let theme = configuration.theme
         let storageString = ts.string as NSString
 
         ts.enumerateAttribute(.bulletMarker, in: range, options: []) { [weak self] value, attrRange, _ in
             guard let self, (value as? Bool) == true else { return }
+            let depth = ts.attribute(.listDepth, at: attrRange.location, effectiveRange: nil) as? Int ?? 0
             guard let pos = self.drawPosition(forDocumentCharAt: attrRange.location, point: point) else { return }
 
             let font = (ts.attribute(.font, at: attrRange.location, effectiveRange: nil) as? NSFont)
@@ -930,16 +931,22 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             // an empty slot wherever the selection anchor wasn't in the marker.)
             let isSelected = selectionRanges.contains(where: { NSIntersectionRange($0, attrRange).length > 0 })
             let raw = storageString.substring(with: attrRange)
-            let glyph = (isSelected ? raw : "•") as NSString
-            let glyphAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: theme.bodyText]
-
-            let markerWidth = (raw as NSString).size(withAttributes: [.font: font]).width
-            let glyphWidth = glyph.size(withAttributes: glyphAttrs).width
-            let xOffset = max(0, (markerWidth - glyphWidth) / 2)
-            // Flipped context: text origin is its top edge, baseline sits one
-            // ascent below — so top = baseline − ascent aligns the glyph.
-            let topY = pos.baselineY - font.ascender
-            glyph.draw(at: CGPoint(x: pos.x + xOffset, y: topY), withAttributes: glyphAttrs)
+            if isSelected {
+                (raw as NSString).draw(at: CGPoint(x: pos.x, y: pos.baselineY - font.ascender),
+                                       withAttributes: [.font: font, .foregroundColor: theme.bodyText])
+                return
+            }
+            guard let shape = ListGeometry.bulletShape(depth: depth, for: font, style: configuration.lists) else { return }
+            let column = ListGeometry.markerColumnWidth(for: font, style: configuration.lists)
+            let lineCenterY = pos.baselineY - (font.ascender + font.descender) / 2
+            let bulletBaselineY = lineCenterY + (shape.ascender + shape.descender) / 2
+            context.saveGState()
+            context.translateBy(x: pos.x + (column - shape.advance) / 2, y: bulletBaselineY)
+            context.scaleBy(x: 1, y: -1)
+            context.addPath(shape.path)
+            theme.bodyText.setFill()
+            context.fillPath()
+            context.restoreGState()
         }
     }
 

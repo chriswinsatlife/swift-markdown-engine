@@ -329,6 +329,9 @@ extension NativeTextViewCoordinator {
         let listStructureChanged = pendingListStructureEdit || isUndoRedo
         pendingListStructureEdit = false
         if listStructureChanged {
+            if let depthScope = ListGeometry.depthScope(ofEditedRange: safeEditedRange, in: fullText, storage: tv.textStorage) {
+                effectiveParagraphCandidates.append(depthScope)
+            }
             let editBlocks = parsed.blocks
             // The parser groups consecutive `-` lines into ONE block, so widening
             // on `.kind == .list` alone made a bullet list pay for numbers it does
