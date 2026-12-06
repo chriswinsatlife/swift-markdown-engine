@@ -22,8 +22,12 @@ enum MarkdownInputHandler {
         let isInsideCodeBlock = codeTokens.map {
             MarkdownDetection.isInsideCodeBlock(location: affectedCharRange.location, codeTokens: $0)
         }
+        let isInsideFencedCode = codeTokens.map { tokens in
+            MarkdownDetection.isInsideCodeBlock(location: affectedCharRange.location, codeTokens: tokens.filter { $0.kind == .codeBlock })
+        }
         return MarkdownLists.handleInsertion(textView: textView, affectedCharRange: affectedCharRange,
-                                             replacementString: replacementString, isInsideCodeBlock: isInsideCodeBlock)
+                                             replacementString: replacementString, isInsideCodeBlock: isInsideCodeBlock,
+                                             isInsideFencedCode: isInsideFencedCode)
     }
 
     // MARK: - Block LaTeX Auto-Wrap

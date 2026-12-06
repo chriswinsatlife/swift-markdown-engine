@@ -247,6 +247,8 @@ extension NativeTextViewCoordinator {
         let blockLatexTokens = parsed.blockLatexTokens
         let previousFrontMatterRange = frontMatterRange
         frontMatterRange = parsed.blocks.frontMatterRange
+        let blockStructureScope = BlockStructureChange.changedRange(from: previousStructureBlocks, to: parsed.blocks, lengthDelta: lengthDelta, documentLength: fullLength)
+        previousStructureBlocks = parsed.blocks
         let frontMatterStructureChanged = FrontMatter.structureChanged(
             from: previousFrontMatterRange,
             to: frontMatterRange,
@@ -301,6 +303,10 @@ extension NativeTextViewCoordinator {
             return out
         }
         effectiveParagraphCandidates.append(contentsOf: latexParagraphs)
+        if let blockStructureScope { effectiveParagraphCandidates.append(blockStructureScope) }
+        if let ownedCodeScope = ListGeometry.ownedCodeScope(ofEditedRange: safeEditedRange, in: fullText, blocks: parsed.blocks) {
+            effectiveParagraphCandidates.append(ownedCodeScope)
+        }
         // A table renders as ONE image anchored on the block's FIRST paragraph.
         // When an edit touches any of its rows (typing in a row, or a paste
         // that merges into an existing table), the styler re-emits the anchor

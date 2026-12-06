@@ -233,6 +233,34 @@ enum ListGeometry {
         return nil
     }
 
+    static func ownedCodeScope(ofEditedRange editedRange: NSRange, in ns: NSString, blocks: [Block]) -> NSRange? {
+        let length = ns.length
+        guard length > 0, editedRange.location != NSNotFound, editedRange.location <= length else { return nil }
+        let line = ns.lineRange(for: NSRange(location: min(editedRange.location, length - 1), length: 0))
+        guard NSMaxRange(editedRange) <= NSMaxRange(line),
+              let columns = columns(ofLineAt: line.location, in: ns),
+              editedRange.location - line.location <= columns.content else { return nil }
+        var low = 0
+        var high = blocks.count
+        while low < high {
+            let middle = (low + high) / 2
+            if NSMaxRange(blocks[middle].range) <= line.location { low = middle + 1 } else { high = middle }
+        }
+        let scopeStart = NSMaxRange(line)
+        var scopeEnd = scopeStart
+        var index = low + 1
+        walk: while index < blocks.count {
+            switch blocks[index].kind {
+            case .listFencedCode: scopeEnd = NSMaxRange(blocks[index].range)
+            case .blank: break
+            default: break walk
+            }
+            index += 1
+        }
+        guard scopeEnd > scopeStart else { return nil }
+        return NSRange(location: scopeStart, length: scopeEnd - scopeStart)
+    }
+
     static func depthScope(ofEditedRange editedRange: NSRange, in ns: NSString, storage: NSAttributedString?) -> NSRange? {
         let length = ns.length
         guard length > 0 else { return nil }

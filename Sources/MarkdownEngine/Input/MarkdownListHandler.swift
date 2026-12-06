@@ -110,6 +110,45 @@ struct MarkdownLists {
         return pasted.replacingOccurrences(of: "\n", with: "\n" + prefix)
     }
 
+    static func codeContainerPrefix(forReturnAt location: Int, in ns: NSString, insideFencedCode: Bool) -> String? {
+        let length = ns.length
+        guard length > 0, location <= length else { return nil }
+        let line = ns.lineRange(for: NSRange(location: location, length: 0))
+        if let quote = QuoteListGeometry.line(at: line.location, in: ns) {
+            var tracker = QuoteListGeometry.Tracker()
+            var cursor = QuoteListGeometry.runStart(beforeLineAt: line.location, in: ns)
+            while cursor < line.location, let previous = QuoteListGeometry.line(at: cursor, in: ns) {
+                _ = tracker.advance(previous, in: ns)
+                cursor = NSMaxRange(previous.line)
+            }
+            _ = tracker.advance(quote, in: ns)
+            guard tracker.lineIsCode, tracker.isInsideFence else { return nil }
+            let content = quote.contentRange
+            var index = content.location
+            var column = 0
+            while index < NSMaxRange(content), column < tracker.codeContainerColumn {
+                let unit = ns.character(at: index)
+                if unit == 0x20 { column += 1 } else if unit == 0x09 { column += 4 - column % 4 } else { break }
+                index += 1
+            }
+            return ns.substring(with: NSRange(location: line.location, length: index - line.location))
+                + String(repeating: " ", count: max(0, tracker.codeContainerColumn - column))
+        }
+        guard insideFencedCode else { return nil }
+        var candidate = line
+        var linesRead = 0
+        while linesRead < 4096 {
+            if let run = FencedCodeLines.fenceRun(in: candidate, ns: ns) {
+                let indent = run.start - candidate.location
+                return indent > 0 ? ns.substring(with: NSRange(location: candidate.location, length: indent)) : nil
+            }
+            guard candidate.location > 0 else { return nil }
+            candidate = ns.lineRange(for: NSRange(location: candidate.location - 1, length: 0))
+            linesRead += 1
+        }
+        return nil
+    }
+
     // MARK: - Input Handling
 
     /// Typed arrows, keyed by the character just typed: right after
@@ -123,13 +162,14 @@ struct MarkdownLists {
     /// `affectedCharRange.location` (the coordinator derives it from the
     /// keystroke's existing parse). `nil` — direct callers without a parse —
     /// falls back to deriving it here, which walks the whole document.
-    static func handleInsertion(textView: NSTextView, affectedCharRange: NSRange, replacementString: String?, isInsideCodeBlock: Bool? = nil) -> Bool {
+    static func handleInsertion(textView: NSTextView, affectedCharRange: NSRange, replacementString: String?, isInsideCodeBlock: Bool? = nil, isInsideFencedCode: Bool? = nil) -> Bool {
         discardAutoInsertedClosersAfterUntrackedEdits(textView)
         if let replacementString, typeOverAutoInsertedCloser(textView, range: affectedCharRange, replacement: replacementString) {
             return false
         }
         let keystrokeProceeds = handleInsertionApplyingShortcuts(textView: textView, affectedCharRange: affectedCharRange,
-                                                                 replacementString: replacementString, isInsideCodeBlock: isInsideCodeBlock)
+                                                                 replacementString: replacementString, isInsideCodeBlock: isInsideCodeBlock,
+                                                                 isInsideFencedCode: isInsideFencedCode)
         if keystrokeProceeds {
             let insertedLength = ((replacementString ?? "") as NSString).length
             moveAutoInsertedClosers(textView, replacing: affectedCharRange, insertedLength: insertedLength,
@@ -138,7 +178,7 @@ struct MarkdownLists {
         return keystrokeProceeds
     }
 
-    private static func handleInsertionApplyingShortcuts(textView: NSTextView, affectedCharRange: NSRange, replacementString: String?, isInsideCodeBlock: Bool?) -> Bool {
+    private static func handleInsertionApplyingShortcuts(textView: NSTextView, affectedCharRange: NSRange, replacementString: String?, isInsideCodeBlock: Bool?, isInsideFencedCode: Bool?) -> Bool {
         guard let replacementString = replacementString else { return true }
 
         // Fast path: plain characters never trigger list/pair/arrow handling.
@@ -284,11 +324,24 @@ struct MarkdownLists {
 
                 if openingCount.isMultiple(of: 2) && cursorAtLineEnd && !hasClosingAfter {
                     let insertionLocation = affectedCharRange.location
-                    let completion = "\n\n```"
+                    let fullLine = nsText.substring(with: currentLineRange) as NSString
+                    var indentLength = 0
+                    while indentLength < fullLine.length, fullLine.character(at: indentLength) == 0x20 || fullLine.character(at: indentLength) == 0x09 { indentLength += 1 }
+                    let indent = fullLine.substring(to: indentLength)
+                    let completion = "\n" + indent + "\n" + indent + "```"
                     MarkdownLists.performEdit(textView, replace: affectedCharRange, with: completion)
-                    textView.setSelectedRange(NSRange(location: insertionLocation + 1, length: 0))
+                    textView.setSelectedRange(NSRange(location: insertionLocation + 1 + (indent as NSString).length, length: 0))
                     return false
                 }
+            }
+
+            if listsEnabled,
+               let prefix = codeContainerPrefix(forReturnAt: safeLocENTER, in: nsText,
+                                                insideFencedCode: isInsideFencedCode ?? isInCodeBlock) {
+                let insertion = "\n" + prefix
+                MarkdownLists.performEdit(textView, replace: affectedCharRange, with: insertion)
+                textView.setSelectedRange(NSRange(location: affectedCharRange.location + (insertion as NSString).length, length: 0))
+                return false
             }
 
             // Skip list / blockquote continuation in code blocks.

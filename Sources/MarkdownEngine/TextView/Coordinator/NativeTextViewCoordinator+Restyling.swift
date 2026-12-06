@@ -100,6 +100,7 @@ extension NativeTextViewCoordinator {
         if rawMode {
             // Base attributes only — the source stays verbatim and unstyled.
             activeTokenIndices = []
+            previousStructureBlocks = []
             // Raw mode draws no code-block overlays; drop the styled document's
             // tokens so a later no-`parsed` refresh doesn't substring this text
             // with them.
@@ -109,6 +110,7 @@ extension NativeTextViewCoordinator {
             let parsed = parsedDocument(for: displayText)
             parsedForReplay = parsed
             frontMatterRange = parsed.blocks.frontMatterRange
+            previousStructureBlocks = parsed.blocks
             // A rebuild replaces the text under the code-block token cache, but
             // only the typing/caret delegate paths refresh that cache — a
             // programmatic swap (document switch, external binding change) never

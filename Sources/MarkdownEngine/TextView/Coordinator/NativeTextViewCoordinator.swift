@@ -196,6 +196,7 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     var wikiLinkMetadata: [WikiLinkService.RangeKey: WikiLinkService.LinkMetadata] = [:]
     var previousFenceRunCount: Int = 0
     var frontMatterRange: NSRange?
+    var previousStructureBlocks: [Block] = []
     /// Backtick census baseline captured in shouldChangeTextIn: the pre-edit
     /// window count around the proposed edit, so textDidChange can update the
     /// census from the edited window alone instead of rescanning the document.

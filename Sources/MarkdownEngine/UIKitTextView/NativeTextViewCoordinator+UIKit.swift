@@ -40,6 +40,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
     var previousDisplayLength = -1
     var previousFenceRunCount = 0
     var frontMatterRange: NSRange?
+    var previousStructureBlocks: [Block] = []
 
     let parseState = DocumentParseState()
     var parseGeneration = 0
@@ -173,9 +174,11 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
 
         if rawMode {
             activeTokenIndices = []
+            previousStructureBlocks = []
         } else {
             let parsed = parsedDocument(for: displayText)
             frontMatterRange = parsed.blocks.frontMatterRange
+            previousStructureBlocks = parsed.blocks
             let editable = !isStylingSuppressed(textView)
             activeTokenIndices = activeTokenIndices(parsed: parsed, selection: restoredSelection, in: nsDisplay, suppressed: !editable)
             let ranges = MarkdownStyler.styleAttributes(
@@ -519,6 +522,13 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         pendingExtFenceTouched = false
         let previousFrontMatterRange = frontMatterRange
         frontMatterRange = parsed.blocks.frontMatterRange
+        if let blockStructureScope = BlockStructureChange.changedRange(from: previousStructureBlocks, to: parsed.blocks, lengthDelta: lengthDelta, documentLength: fullLength) {
+            candidates.append(blockStructureScope)
+        }
+        previousStructureBlocks = parsed.blocks
+        if let ownedCodeScope = ListGeometry.ownedCodeScope(ofEditedRange: safeEditedRange, in: fullText, blocks: parsed.blocks) {
+            candidates.append(ownedCodeScope)
+        }
         let frontMatterStructureChanged = FrontMatter.structureChanged(
             from: previousFrontMatterRange,
             to: frontMatterRange,
