@@ -49,6 +49,7 @@ indirect enum BlockNode: Equatable {
     case table(range: NSRange)
     case thematicBreak(range: NSRange)
     case blank(range: NSRange)
+    case frontMatter(FrontMatterBlock)
     case ext(ExtensionBlockNode)
 
     var range: NSRange {
@@ -57,6 +58,8 @@ indirect enum BlockNode: Equatable {
              .list(let r, _), .codeBlock(let r), .blockLatex(let r), .table(let r),
              .thematicBreak(let r), .blank(let r):
             return r
+        case .frontMatter(let block):
+            return block.range
         case .ext(let node):
             return node.range
         }
@@ -190,6 +193,8 @@ enum DocumentAST {
             return .thematicBreak(range: block.range)
         case .blank:
             return .blank(range: block.range)
+        case .frontMatter:
+            return .frontMatter(FrontMatter.parts(of: block.range, in: ns))
         case .ext(let id):
             return extensionBlock(id: id, range: block.range, ns, scoped: scoped, registry: registry)
         }

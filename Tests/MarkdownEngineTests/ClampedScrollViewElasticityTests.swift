@@ -58,7 +58,7 @@ struct ClampedScrollViewElasticityTests {
     /// Returns the furthest any committed position got past the edge.
     private func worstOvershoot(atBottom: Bool) -> CGFloat {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400),
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 500, height: 400),
                               styleMask: [.titled], backing: .buffered, defer: false)
         let scrollView = ClampedScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
         scrollView.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 3000))

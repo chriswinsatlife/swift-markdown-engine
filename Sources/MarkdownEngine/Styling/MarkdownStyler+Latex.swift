@@ -108,7 +108,7 @@ extension MarkdownStyler {
 
             let isActive = ctx.activeTokenIndices.contains(idx)
             let latexContent = ctx.nsText.substring(with: token.contentRange)
-            let latexFontSize = HeadingHelpers.latexFontSize(for: token, headings: headings, baseFont: ctx.baseFont)
+            let latexFontSize = HeadingHelpers.latexFontSize(for: token, headings: headings, baseFont: ctx.baseFont, text: ctx.nsText)
 
             if isActive {
                 for markerRange in token.markerRanges {

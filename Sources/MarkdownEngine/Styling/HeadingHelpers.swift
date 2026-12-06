@@ -21,13 +21,23 @@ enum HeadingHelpers {
         for token: MarkdownToken,
         headings: [MarkdownToken],
         baseFont: NSFont,
+        text: NSString? = nil,
         configuration: HeadingStyle = .default
     ) -> CGFloat {
         if let headingToken = headings.first(where: { NSLocationInRange(token.contentRange.location, $0.contentRange) }) {
-            let level = headingToken.markerRanges.first?.length ?? 1
-            return baseFont.pointSize * configuration.fontMultiplier(for: level)
+            return baseFont.pointSize * configuration.fontMultiplier(for: level(of: headingToken, in: text))
         }
         return baseFont.pointSize
+    }
+
+    static func level(of headingToken: MarkdownToken, in text: NSString?) -> Int {
+        guard let marker = headingToken.markerRanges.first else { return 1 }
+        guard let text, marker.length > 0, NSMaxRange(marker) <= text.length else { return marker.length }
+        switch text.character(at: marker.location) {
+        case 0x3D: return 1
+        case 0x2D: return 2
+        default: return marker.length
+        }
     }
 
     /// Memoized string-width measurement. `size(withAttributes:)` is a full CoreText

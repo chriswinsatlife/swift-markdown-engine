@@ -22,6 +22,7 @@ enum BlockLevelTokenizer {
     private static let pipe: unichar = 0x7C
     private static let gt: unichar = 0x3E
     private static let dash: unichar = 0x2D
+    private static let equals: unichar = 0x3D
     private static let colon: unichar = 0x3A
     private static let space: unichar = 0x20
     private static let tab: unichar = 0x09
@@ -45,6 +46,7 @@ enum BlockLevelTokenizer {
     static func tokens(for kind: BlockKind, in sub: NSString, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
         switch kind {
         case .fencedCode:  return codeBlock(in: sub)
+        case .frontMatter: return []
         case .heading:     return heading(in: sub)
         case .blockquote:  return blockquote(in: sub)
         case .table:       return table(in: sub)
@@ -100,7 +102,7 @@ enum BlockLevelTokenizer {
         while i < len, s.character(at: i) == hash { i += 1 }
         let hashEnd = i
         guard hashEnd > hashStart, hashEnd - hashStart <= 6,
-              hashEnd < len, s.character(at: hashEnd) == space else { return [] }
+              hashEnd < len, s.character(at: hashEnd) == space else { return setextHeading(in: s) }
         var contentStart = hashEnd
         while contentStart < len, s.character(at: contentStart) == space { contentStart += 1 }
         let lineEnd = line(in: s, from: 0).contentEnd
@@ -109,6 +111,31 @@ enum BlockLevelTokenizer {
                        NSRange(location: hashEnd, length: 1)]
         let content = NSRange(location: contentStart, length: max(0, lineEnd - contentStart))
         return [MarkdownToken(kind: .heading, range: tokenRange, contentRange: content, markerRanges: markers)]
+    }
+
+    private static func setextHeading(in s: NSString) -> [MarkdownToken] {
+        var underlineEnd = s.length
+        while underlineEnd > 0, s.character(at: underlineEnd - 1) == lf || s.character(at: underlineEnd - 1) == cr { underlineEnd -= 1 }
+        var underlineStart = underlineEnd
+        while underlineStart > 0, s.character(at: underlineStart - 1) != lf, s.character(at: underlineStart - 1) != cr { underlineStart -= 1 }
+        guard underlineStart > 0 else { return [] }
+        var markerStart = underlineStart
+        while markerStart < underlineEnd, isWS(s.character(at: markerStart)) { markerStart += 1 }
+        var markerEnd = underlineEnd
+        while markerEnd > markerStart, isWS(s.character(at: markerEnd - 1)) { markerEnd -= 1 }
+        guard markerEnd > markerStart,
+              s.character(at: markerStart) == equals || s.character(at: markerStart) == dash else { return [] }
+        var contentStart = 0
+        while contentStart < underlineStart, isWS(s.character(at: contentStart)) { contentStart += 1 }
+        var contentEnd = underlineStart
+        while contentEnd > contentStart, s.character(at: contentEnd - 1) == lf || s.character(at: contentEnd - 1) == cr { contentEnd -= 1 }
+        guard contentEnd > contentStart else { return [] }
+        return [MarkdownToken(
+            kind: .heading,
+            range: NSRange(location: contentStart, length: markerEnd - contentStart),
+            contentRange: NSRange(location: contentStart, length: contentEnd - contentStart),
+            markerRanges: [NSRange(location: markerStart, length: markerEnd - markerStart)]
+        )]
     }
 
     // MARK: - Blockquote  (legacy `^[ \t]{0,3}((?:>[ \t]?)+)(.*)$`, one token per line)

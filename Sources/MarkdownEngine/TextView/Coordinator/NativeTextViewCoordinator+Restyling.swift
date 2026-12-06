@@ -71,6 +71,7 @@ extension NativeTextViewCoordinator {
         pendingBacktickWindow = nil
         backtickCensusNeedsRescan = false
         previousBacktickCount = MarkdownDetection.tripleBacktickCount(in: nsDisplay)
+        frontMatterRange = nil
         let fullRange = NSRange(location: 0, length: nsDisplay.length)
 
         let (baseFont, paragraph) = TextStylingService.makeBaseFontAndStyle(
@@ -107,6 +108,7 @@ extension NativeTextViewCoordinator {
         } else {
             let parsed = parsedDocument(for: displayText)
             parsedForReplay = parsed
+            frontMatterRange = parsed.blocks.frontMatterRange
             // A rebuild replaces the text under the code-block token cache, but
             // only the typing/caret delegate paths refresh that cache — a
             // programmatic swap (document switch, external binding change) never

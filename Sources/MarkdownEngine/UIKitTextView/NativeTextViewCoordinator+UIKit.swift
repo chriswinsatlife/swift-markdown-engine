@@ -39,6 +39,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
     var wikiLinkMetadata: [WikiLinkService.RangeKey: WikiLinkService.LinkMetadata] = [:]
     var previousDisplayLength = -1
     var previousBacktickCount = 0
+    var frontMatterRange: NSRange?
 
     let parseState = DocumentParseState()
     var parseGeneration = 0
@@ -154,6 +155,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         parseState.invalidate()
         pendingBacktickWindow = nil
         previousBacktickCount = MarkdownDetection.tripleBacktickCount(in: nsDisplay)
+        frontMatterRange = nil
         let fullRange = NSRange(location: 0, length: nsDisplay.length)
         let restoredSelection = selectionToRestore.flatMap { NSMaxRange($0) <= nsDisplay.length ? $0 : nil }
             ?? NSRange(location: min(textView.selectedRange.location, nsDisplay.length), length: 0)
@@ -173,6 +175,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
             activeTokenIndices = []
         } else {
             let parsed = parsedDocument(for: displayText)
+            frontMatterRange = parsed.blocks.frontMatterRange
             let editable = !isStylingSuppressed(textView)
             activeTokenIndices = activeTokenIndices(parsed: parsed, selection: restoredSelection, in: nsDisplay, suppressed: !editable)
             let ranges = MarkdownStyler.styleAttributes(
@@ -513,8 +516,19 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
 
         let extFenceChanged = pendingExtFenceTouched || editWindowTouchesExtensionFence(in: fullText, around: safeEditedRange)
         pendingExtFenceTouched = false
-        if codeBlockStructureChanged || extFenceChanged {
+        let previousFrontMatterRange = frontMatterRange
+        frontMatterRange = parsed.blocks.frontMatterRange
+        let frontMatterStructureChanged = FrontMatter.structureChanged(
+            from: previousFrontMatterRange,
+            to: frontMatterRange,
+            editLocation: safeEditedRange.location,
+            delta: lengthDelta
+        )
+        if codeBlockStructureChanged || extFenceChanged || frontMatterStructureChanged {
             candidates = [NSRange(location: 0, length: fullLength)]
+        } else if let frontMatterRange, NSIntersectionRange(frontMatterRange, safeEditedRange).length > 0
+                    || NSLocationInRange(safeEditedRange.location, frontMatterRange) {
+            candidates.append(frontMatterRange)
         }
         for group in [parsed.classified.inlineLatex, parsed.classified.blockLatex, parsed.classified.imageEmbed, parsed.classified.table] {
             for (_, token) in MarkdownStyler.scopedSlice(group, lo: safeEditedRange.location, hi: NSMaxRange(safeEditedRange))

@@ -43,7 +43,8 @@ extension NativeTextViewCoordinator {
         } else {
             inSpellcheckSuppressedToken = isInsideSpellcheckSuppressedToken(location: caretLocation, in: textView.string)
         }
-        let shouldDisableSpelling = inCode || inLatex || inSpellcheckSuppressedToken
+        let inFrontMatter = frontMatterRange.map { NSLocationInRange(caretLocation, $0) } ?? false
+        let shouldDisableSpelling = inCode || inLatex || inSpellcheckSuppressedToken || inFrontMatter
 
         if cachedSpellingDisabled == shouldDisableSpelling {
             return

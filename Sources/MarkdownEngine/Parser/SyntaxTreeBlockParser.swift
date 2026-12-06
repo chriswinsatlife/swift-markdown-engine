@@ -2,7 +2,7 @@ import Foundation
 
 extension BlockParser {
 
-    static func syntaxTreeBlocks(_ text: String, registry: ExtensionRegistry) -> [Block] {
+    static func syntaxTreeBlocks(_ text: String, registry: ExtensionRegistry, documentStart: Bool = true) -> [Block] {
         let ns = text as NSString
         let length = ns.length
         guard length > 0 else { return [] }
@@ -10,7 +10,13 @@ extension BlockParser {
         defer { storage.deallocate() }
         ns.getCharacters(storage.baseAddress!, range: NSRange(location: 0, length: length))
         let units = UnsafeBufferPointer(storage)
-        let tree = MarkdownSyntaxTree.parseKeepingUnclosedFencesLiteral(utf16: units, options: InlineParser.syntaxOptions(for: registry), maximumDepth: 1)
+        let frontMatter = documentStart ? FrontMatter.block(in: units) : nil
+        let bodyStart = frontMatter.map { NSMaxRange($0.range) } ?? 0
+        let tree = MarkdownSyntaxTree.parseKeepingUnclosedFencesLiteral(
+            utf16: UnsafeBufferPointer(rebasing: storage[bodyStart ..< length]),
+            options: InlineParser.syntaxOptions(for: registry),
+            maximumDepth: 1
+        )
 
         let lines = UTF16Lines.ranges(in: units)
         let blankLines = lines.map { UTF16Lines.isBlank($0, in: units) }
@@ -29,6 +35,10 @@ extension BlockParser {
 
         var blocks: [Block] = []
         var nextLine = 0
+        if let frontMatter {
+            blocks.append(Block(kind: .frontMatter, range: frontMatter.range))
+            nextLine = bodyStart < length ? lineIndex(containing: bodyStart) : lines.count
+        }
 
         func appendGap(upTo endLine: Int) {
             var index = nextLine
@@ -43,8 +53,9 @@ extension BlockParser {
         }
 
         for child in tree.root.children {
-            let node = tree.nodes[child]
+            var node = tree.nodes[child]
             guard node.range.length > 0 else { continue }
+            node.range.location += bodyStart
             var first = lineIndex(containing: node.range.location)
             var last = lineIndex(containing: max(node.range.location, NSMaxRange(node.range) - 1))
             while last > first, blankLines[last] { last -= 1 }

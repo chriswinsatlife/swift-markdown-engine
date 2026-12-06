@@ -33,6 +33,7 @@ enum BlockKind: Equatable {
     case table           // GFM table — opaque (rendered as a unit)
     case thematicBreak   // `---` / `***` / `___` — produces no token today
     case blank           // blank / whitespace-only line(s) — separator
+    case frontMatter
     case ext(String)     // extension-supplied fenced block (id), inline-bearing content
 }
 
@@ -175,6 +176,7 @@ enum BlockParser {
         guard !oldBlocks.isEmpty else { return nil }
         let oldLen = o.count, newLen = n.count
         guard oldLen > 0, newLen > 0 else { return nil }
+        if FrontMatter.startsWithFence(o) || FrontMatter.startsWithFence(n) { return nil }
 
         let delta = diff.delta
         let changeStart = diff.changeStart
@@ -223,7 +225,7 @@ enum BlockParser {
 
         // 5. Reparse just the window substring, shift to absolute new coords.
         let windowText = newNS.substring(with: NSRange(location: winStart, length: winEndNew - winStart))
-        let reparsed = computeBlocks(windowText, registry: registry).map { $0.shifted(by: winStart) }
+        let reparsed = computeBlocks(windowText, registry: registry, documentStart: winStart == 0).map { $0.shifted(by: winStart) }
         // A trailing fence/latex/extension block reaching the window end might continue past it.
         if let last = reparsed.last, NSMaxRange(last.range) >= winEndNew {
             switch last.kind {
@@ -265,18 +267,21 @@ enum BlockParser {
         return (result, reparsed.count)
     }
 
-    static func computeBlocks(_ text: String, registry: ExtensionRegistry = .empty) -> [Block] {
-        registry.blockEntries.isEmpty ? syntaxTreeBlocks(text, registry: registry) : computeLegacyBlocks(text, registry: registry)
+    static func computeBlocks(_ text: String, registry: ExtensionRegistry = .empty, documentStart: Bool = true) -> [Block] {
+        registry.blockEntries.isEmpty
+            ? syntaxTreeBlocks(text, registry: registry, documentStart: documentStart)
+            : computeLegacyBlocks(text, registry: registry, documentStart: documentStart)
     }
 
-    static func computeLegacyBlocks(_ text: String, registry: ExtensionRegistry = .empty) -> [Block] {
+    static func computeLegacyBlocks(_ text: String, registry: ExtensionRegistry = .empty, documentStart: Bool = true) -> [Block] {
         let nsText = text as NSString
         let length = nsText.length
         guard length > 0 else { return [] }
+        let frontMatter = documentStart ? FrontMatter.block(in: nsText) : nil
 
         // 1. Slice into physical lines (each includes its trailing newline).
         var lines: [NSRange] = []
-        var cursor = 0
+        var cursor = frontMatter.map { NSMaxRange($0.range) } ?? 0
         while cursor < length {
             let r = nsText.lineRange(for: NSRange(location: cursor, length: 0))
             lines.append(r)
@@ -306,6 +311,7 @@ enum BlockParser {
 
         // 2. Classify + group.
         var blocks: [Block] = []
+        if let frontMatter { blocks.append(Block(kind: .frontMatter, range: frontMatter.range)) }
         var i = 0
         while i < lines.count {
             let line = lineText(i)

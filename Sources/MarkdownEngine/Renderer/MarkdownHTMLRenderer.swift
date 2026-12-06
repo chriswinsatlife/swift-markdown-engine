@@ -106,7 +106,7 @@ public enum MarkdownHTMLRenderer {
         case .thematicBreak:
             return "<hr>"
 
-        case .blank:
+        case .blank, .frontMatter:
             return nil
 
         case .ext(let node):

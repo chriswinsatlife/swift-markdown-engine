@@ -245,6 +245,14 @@ extension NativeTextViewCoordinator {
         let codeTokens = parsed.codeTokens
         let latexTokens = parsed.latexTokens
         let blockLatexTokens = parsed.blockLatexTokens
+        let previousFrontMatterRange = frontMatterRange
+        frontMatterRange = parsed.blocks.frontMatterRange
+        let frontMatterStructureChanged = FrontMatter.structureChanged(
+            from: previousFrontMatterRange,
+            to: frontMatterRange,
+            editLocation: safeEditedRange.location,
+            delta: lengthDelta
+        )
         let preEditActiveTokenIndices = pendingPreEditActiveTokenIndices ?? previousActiveTokenIndices
         pendingPreEditActiveTokenIndices = nil
 
@@ -269,8 +277,11 @@ extension NativeTextViewCoordinator {
         let extFenceStructureChanged = pendingExtFenceTouched
             || editWindowTouchesExtensionFence(in: fullText, around: safeEditedRange)
         pendingExtFenceTouched = false
-        if codeBlockStructureChanged || extFenceStructureChanged {
+        if codeBlockStructureChanged || extFenceStructureChanged || frontMatterStructureChanged {
             effectiveParagraphCandidates = [NSRange(location: 0, length: fullText.length)]
+        } else if let frontMatterRange, NSIntersectionRange(frontMatterRange, safeEditedRange).length > 0
+                    || NSLocationInRange(safeEditedRange.location, frontMatterRange) {
+            effectiveParagraphCandidates.append(frontMatterRange)
         }
         // Restyle only latex/imageEmbed paragraphs the EDIT touches (mirrors the
         // table loop below); the caret entering/leaving a formula, which flips

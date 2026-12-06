@@ -164,7 +164,7 @@ struct TableWidthChangeRestyleTests {
             scrollView.documentView = container
 
             let window = NSWindow(
-                contentRect: frame,
+                contentRect: NSRect(origin: NSPoint(x: -30000, y: -30000), size: frame.size),
                 styleMask: [.titled, .resizable],
                 backing: .buffered,
                 defer: false

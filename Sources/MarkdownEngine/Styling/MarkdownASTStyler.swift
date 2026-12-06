@@ -110,6 +110,7 @@ enum MarkdownASTStyler {
         for block in blocks {
             switch block {
             case .codeBlock(let range): ranges.append(range)
+            case .frontMatter(let block): ranges.append(block.range)
             case .paragraph(_, let inlines), .heading(_, _, _, let inlines), .blockquote(_, let inlines):
                 walk(inlines)
             case .list(_, let items):
@@ -813,6 +814,8 @@ enum MarkdownASTStyler {
             styleCodeBlock(range: range, ctx: ctx, into: &attrs)
         case .thematicBreak(let range):
             styleThematicBreak(range: range, ctx: ctx, into: &attrs)
+        case .frontMatter(let block):
+            styleFrontMatter(block, ctx: ctx, into: &attrs)
         case .ext(let node):
             styleExtensionBlock(node, font: font, ctx: ctx, into: &attrs)
         case .blockLatex, .table, .blank:
@@ -847,6 +850,29 @@ enum MarkdownASTStyler {
         attrs.append((node.openFence, markerAttrs))
         if let close = node.closeFence { attrs.append((close, markerAttrs)) }
         styleInlines(node.inlines, font: font, ctx: ctx, into: &attrs)
+    }
+
+    private static func styleFrontMatter(_ block: FrontMatterBlock, ctx: Ctx, into attrs: inout [StyledRange]) {
+        var visible = block.range
+        while visible.length > 0 {
+            let last = ctx.ns.character(at: NSMaxRange(visible) - 1)
+            guard last == 0x0A || last == 0x0D else { break }
+            visible.length -= 1
+        }
+        let lineHeight = ceil(ctx.codeFont.ascender - ctx.codeFont.descender + ctx.codeFont.leading)
+        let linePara = NSMutableParagraphStyle()
+        linePara.minimumLineHeight = lineHeight
+        linePara.maximumLineHeight = lineHeight
+        linePara.paragraphSpacing = 0
+        linePara.paragraphSpacingBefore = 0
+        attrs.append((block.range, [.paragraphStyle: linePara]))
+        let lastPara = NSMutableParagraphStyle()
+        lastPara.setParagraphStyle(linePara)
+        lastPara.paragraphSpacing = ctx.baseParagraphSpacing
+        attrs.append((ctx.ns.paragraphRange(for: block.closeFence), [.paragraphStyle: lastPara]))
+        attrs.append((visible, [.font: ctx.codeFont, .foregroundColor: ctx.theme.mutedText, .spellingState: 0]))
+        attrs.append((block.openFence, [.foregroundColor: ctx.theme.disabledText]))
+        attrs.append((block.closeFence, [.foregroundColor: ctx.theme.disabledText]))
     }
 
     /// Per-line blockquote: indent, mute content, hide/show `>` markers, tag first char with bar level.
@@ -1082,7 +1108,7 @@ enum MarkdownASTStyler {
                 for item in items { shrinkInlineMarkers(item.inlines, ctx: ctx, into: &attrs) }
             case .ext(let node):
                 shrinkInlineMarkers(node.inlines, ctx: ctx, into: &attrs)
-            case .codeBlock, .blockLatex, .table, .thematicBreak, .blank:
+            case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontMatter:
                 break
             }
         }
