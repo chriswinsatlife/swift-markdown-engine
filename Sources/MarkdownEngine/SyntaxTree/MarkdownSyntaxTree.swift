@@ -85,6 +85,7 @@ public struct MarkdownSyntaxTree: Sendable {
     public let nodes: [MarkdownSyntaxNode]
     public let length: Int
     var listFencedCodeRanges: [NSRange] = []
+    var listItemStarts: [Int] = []
 
     public var root: MarkdownSyntaxNode { nodes[0] }
 
@@ -136,15 +137,19 @@ public struct MarkdownSyntaxTree: Sendable {
         var skippedBlockQuoteDepth = 0
         var skippedTags: [UInt32] = []
         var listFencedCodeRanges: [NSRange] = []
+        var listItemStarts: [Int] = []
         var index = 0
         while index < records.count {
             let record = records[index]
             index += 1
             if skippedDepth > 0 || (stack.count > maximumDepth && record.record_type != 2) {
                 if record.record_type == 1 {
-                    if record.tag == 4, record.first_value != 0, skippedBlockQuoteDepth == 0,
-                       case .list = nodes[stack[stack.count - 1]].kind {
-                        listFencedCodeRanges.append(utf16Range(record))
+                    if skippedBlockQuoteDepth == 0, case .list = nodes[stack[stack.count - 1]].kind {
+                        if record.tag == 4, record.first_value != 0 {
+                            listFencedCodeRanges.append(utf16Range(record))
+                        } else if record.tag == 7 {
+                            listItemStarts.append(itemRangeStartingAtMarker(utf16Range(record), units: units).location)
+                        }
                     }
                     if record.tag == 3 { skippedBlockQuoteDepth += 1 }
                     skippedTags.append(record.tag)
@@ -205,6 +210,7 @@ public struct MarkdownSyntaxTree: Sendable {
         }
         var tree = MarkdownSyntaxTree(nodes: nodes, length: length)
         tree.listFencedCodeRanges = listFencedCodeRanges
+        tree.listItemStarts = listItemStarts
         return tree
     }
 

@@ -57,7 +57,9 @@ enum MarkdownASTStyler {
         codePara.maximumLineHeight = codeLineHeight
         // precomputed=0 ⇒ the document is parsed a SECOND time here (the rebuild already parsed it).
         // Ahead of `ctx` because the ordered-list display numbers are derived from these blocks.
-        let blocks = DocumentAST.parse(text, scopedRanges: scopedRanges, precomputedBlocks: precomputedBlocks,
+        let sourceBlocks = precomputedBlocks ?? BlockParser.parse(text, registry: configuration.extensionRegistry)
+        let itemStarts = ListItemStarts.collect(from: sourceBlocks)
+        let blocks = DocumentAST.parse(text, scopedRanges: scopedRanges, precomputedBlocks: sourceBlocks,
                                        registry: configuration.extensionRegistry)
         let ctx = Ctx(
             ns: ns,
@@ -75,8 +77,9 @@ enum MarkdownASTStyler {
             extensionsByID: configuration.extensionsByID,
             wikiLinkID: wikiLinkIDProvider,
             scopedRanges: scopedRanges,
-            orderedDisplayNumbers: computeOrderedDisplayNumbers(blocks: blocks, ns: ns),
-            listDepths: ListGeometry.depths(blocks: blocks, ns: ns)
+            orderedDisplayNumbers: computeOrderedDisplayNumbers(blocks: blocks, ns: ns, itemStarts: itemStarts),
+            listDepths: ListGeometry.depths(blocks: blocks, ns: ns, itemStarts: itemStarts),
+            itemStarts: itemStarts
         )
         var attrs: [StyledRange] = []
         for block in blocks where ctx.inScope(block.range) {
@@ -257,7 +260,7 @@ enum MarkdownASTStyler {
     /// in the full source: same-indent items counted, blank lines skipped, real
     /// content stops it) and returns the next number per indent. Lets a scoped
     /// restyle that only sees a local window continue the document's numbering.
-    private static func seedOrderedCounters(above loc: Int, in ns: NSString) -> [Int: Int] {
+    private static func seedOrderedCounters(above loc: Int, in ns: NSString, itemStarts: ListItemStarts?) -> [Int: Int] {
         guard loc > 0, loc <= ns.length else { return [:] }
         var runLines: [(indent: Int, number: Int?)] = []   // bottom-to-top; nil = bullet/other list
         // From the START of loc's line: callers pass a MARKER offset, which for
@@ -271,6 +274,10 @@ enum MarkdownASTStyler {
             let full = NSRange(location: 0, length: line.length)
             if (line as String).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 scan = lineRange.location                    // blank line: loose-list spacing
+                continue
+            }
+            if let itemStarts, !itemStarts.startsItem(lineRange) {
+                scan = lineRange.location
                 continue
             }
             guard let m = seedOrderedLineRegex.firstMatch(in: line as String, range: full) else {
@@ -300,7 +307,7 @@ enum MarkdownASTStyler {
         return counters
     }
 
-    private static func computeOrderedDisplayNumbers(blocks: [BlockNode], ns: NSString) -> [Int: Int] {
+    private static func computeOrderedDisplayNumbers(blocks: [BlockNode], ns: NSString, itemStarts: ListItemStarts?) -> [Int: Int] {
         var result: [Int: Int] = [:]
         var counters: [Int: Int] = [:]
         // `blocks` is NOT the document: a scoped restyle keeps only the blocks that
@@ -345,7 +352,7 @@ enum MarkdownASTStyler {
                     }
                     if item.ordered, let literal = item.number {
                         if needsSeed {
-                            counters = seedOrderedCounters(above: item.marker.location, in: ns)
+                            counters = seedOrderedCounters(above: item.marker.location, in: ns, itemStarts: itemStarts)
                             needsSeed = false
                         }
                         let n = counters[item.indent] ?? literal
@@ -492,7 +499,8 @@ enum MarkdownASTStyler {
         ps.paragraphSpacing = paragraphSpacing
         ps.paragraphSpacingBefore = 0
         ps.defaultTabInterval = ctx.config.lists.indentPerLevel
-        let depth = ctx.listDepths[item.marker.location] ?? ListGeometry.depth(ofItemLineAt: item.range.location, in: ctx.ns)
+        let depth = ctx.listDepths[item.marker.location]
+            ?? ListGeometry.depth(ofItemLineAt: item.range.location, in: ctx.ns, itemStarts: ctx.itemStarts)
         let markerGap = applyListLineIndent(ps, whitespace: wsRange, markerWidth: markerWidth,
                                             rightAligned: item.ordered && item.checkbox == nil, depth: depth, base: 0, ctx: ctx)
         if item.marker.length > 0 { attrs.append((item.marker, [.listDepth: depth])) }
@@ -746,6 +754,7 @@ enum MarkdownASTStyler {
         let scopedRanges: [NSRange]?
         let orderedDisplayNumbers: [Int: Int]
         let listDepths: [Int: Int]
+        let itemStarts: ListItemStarts?
 
         /// True when a non-empty selection overlaps `range` — the selection
         /// counterpart of `isActive` for elements that reveal on select.
@@ -1112,7 +1121,7 @@ enum MarkdownASTStyler {
         let fenceColumn = FencedCodeLines.fenceRun(in: openLine, ns: ctx.ns)?.column ?? 0
         var contentX: CGFloat = 0
         var containerColumn = 0
-        if let owner = listCodeOwner(beforeLineAt: openLine.location, fenceColumn: fenceColumn, ns: ctx.ns) {
+        if let owner = listCodeOwner(beforeLineAt: openLine.location, fenceColumn: fenceColumn, ns: ctx.ns, itemStarts: ctx.itemStarts) {
             containerColumn = owner.contentColumn
             let ownerItem = DocumentAST.listItemHeader(owner.line, ctx.ns)
             var scratch: [StyledRange] = []
@@ -1164,12 +1173,14 @@ enum MarkdownASTStyler {
         }
     }
 
-    private static func listCodeOwner(beforeLineAt location: Int, fenceColumn: Int, ns: NSString) -> (line: NSRange, contentColumn: Int)? {
+    private static func listCodeOwner(beforeLineAt location: Int, fenceColumn: Int, ns: NSString,
+                                      itemStarts: ListItemStarts?) -> (line: NSRange, contentColumn: Int)? {
         var cursor = location
         var linesRead = 0
         while cursor > 0, linesRead < 4096 {
             let line = ns.lineRange(for: NSRange(location: cursor - 1, length: 0))
-            if let columns = ListGeometry.columns(ofLineAt: line.location, in: ns), columns.content <= fenceColumn {
+            if itemStarts?.startsItem(line) ?? true,
+               let columns = ListGeometry.columns(ofLineAt: line.location, in: ns), columns.content <= fenceColumn {
                 return (line, columns.content)
             }
             cursor = line.location

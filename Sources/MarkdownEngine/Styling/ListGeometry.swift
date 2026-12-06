@@ -139,7 +139,7 @@ enum ListGeometry {
         return first != space && first != tab && !isLineBreak(first)
     }
 
-    static func ancestorContentColumns(above lineStart: Int, in ns: NSString) -> [Int] {
+    static func ancestorContentColumns(above lineStart: Int, in ns: NSString, itemStarts: ListItemStarts? = nil) -> [Int] {
         var window = initialBackwardWindow
         while true {
             let windowStart = max(0, lineStart - window)
@@ -158,6 +158,11 @@ enum ListGeometry {
                     while start > 0, !isLineBreak(buffer[start - 1]) { start -= 1 }
                     if start == 0, windowStart > 0 { return nil }
                     cursor = start
+                    if let itemStarts, !itemStarts.startsItem(lineFrom: windowStart + start, to: windowStart + end + 1) {
+                        if columns(at: start, end: end, in: buffer) != nil { continue }
+                        if isContentLineOutsideLists(start, end: end, in: buffer) { break }
+                        continue
+                    }
                     if let columns = columns(at: start, end: end, in: buffer) {
                         lines.append(columns)
                         if columns.marker == 0 { break }
@@ -177,14 +182,14 @@ enum ListGeometry {
         }
     }
 
-    static func depth(ofItemLineAt lineStart: Int, in ns: NSString) -> Int {
+    static func depth(ofItemLineAt lineStart: Int, in ns: NSString, itemStarts: ListItemStarts? = nil) -> Int {
         guard let columns = columns(ofLineAt: lineStart, in: ns), columns.marker > 0 else { return 0 }
-        var stack = ancestorContentColumns(above: lineStart, in: ns)
+        var stack = ancestorContentColumns(above: lineStart, in: ns, itemStarts: itemStarts)
         while let last = stack.last, columns.marker < last { stack.removeLast() }
         return stack.count
     }
 
-    static func depths(blocks: [BlockNode], ns: NSString) -> [Int: Int] {
+    static func depths(blocks: [BlockNode], ns: NSString, itemStarts: ListItemStarts? = nil) -> [Int: Int] {
         var result: [Int: Int] = [:]
         var stack: [Int]?
         var contiguousEnd: Int?
@@ -199,7 +204,7 @@ enum ListGeometry {
                     }
                     contiguousEnd = NSMaxRange(item.range)
                     guard !item.isContinuation, let columns = columns(ofLineAt: item.range.location, in: ns) else { continue }
-                    var current = stack ?? (columns.marker == 0 ? [] : ancestorContentColumns(above: item.range.location, in: ns))
+                    var current = stack ?? (columns.marker == 0 ? [] : ancestorContentColumns(above: item.range.location, in: ns, itemStarts: itemStarts))
                     while let last = current.last, columns.marker < last { current.removeLast() }
                     result[item.marker.location] = current.count
                     current.append(columns.content)
@@ -261,7 +266,8 @@ enum ListGeometry {
         return NSRange(location: scopeStart, length: scopeEnd - scopeStart)
     }
 
-    static func depthScope(ofEditedRange editedRange: NSRange, in ns: NSString, storage: NSAttributedString?) -> NSRange? {
+    static func depthScope(ofEditedRange editedRange: NSRange, in ns: NSString, storage: NSAttributedString?,
+                           itemStarts: ListItemStarts? = nil) -> NSRange? {
         let length = ns.length
         guard length > 0 else { return nil }
         let firstLine = ns.lineRange(for: NSRange(location: min(editedRange.location, length - 1), length: 0))
@@ -269,7 +275,7 @@ enum ListGeometry {
         let tailStart = firstLine.location
         var units = [unichar](repeating: 0, count: length - tailStart)
         ns.getCharacters(&units, range: NSRange(location: tailStart, length: length - tailStart))
-        var stack = ancestorContentColumns(above: firstLine.location, in: ns)
+        var stack = ancestorContentColumns(above: firstLine.location, in: ns, itemStarts: itemStarts)
         var scopeEnd = NSMaxRange(lastLine)
         units.withUnsafeBufferPointer { buffer in
             var start = 0
@@ -281,7 +287,8 @@ enum ListGeometry {
                 if next < buffer.count, buffer[next] == lineFeed { next += 1 }
                 let lineLocation = tailStart + start
                 let inEditedLines = lineLocation < NSMaxRange(lastLine)
-                if let columns = columns(at: start, end: end, in: buffer) {
+                let isItem = itemStarts?.startsItem(lineFrom: lineLocation, to: tailStart + next) ?? true
+                if isItem, let columns = columns(at: start, end: end, in: buffer) {
                     if !inEditedLines, columns.marker == 0 { break }
                     while let last = stack.last, columns.marker < last { stack.removeLast() }
                     let depth = stack.count
@@ -293,7 +300,8 @@ enum ListGeometry {
                         let stored = storage.flatMap { markerLocation < $0.length ? $0.attribute(.listDepth, at: markerLocation, effectiveRange: nil) as? Int : nil }
                         if stored != depth { scopeEnd = tailStart + next }
                     }
-                } else if !inEditedLines, isContentLineOutsideLists(start, end: end, in: buffer) {
+                } else if !inEditedLines, isItem || columns(at: start, end: end, in: buffer) == nil,
+                          isContentLineOutsideLists(start, end: end, in: buffer) {
                     break
                 }
                 if next == start { break }

@@ -113,11 +113,13 @@ enum DocumentAST {
         } else {
             relevant = blocks.map { ($0, nil) }
         }
+        let itemStarts = relevant.contains { $0.block.kind == .list } ? ListItemStarts.collect(from: blocks) : nil
         return relevant.map { candidate in
             node(
                 for: candidate.block,
                 ns: ns,
                 scopedRanges: candidate.scopes,
+                itemStarts: itemStarts,
                 registry: registry
             )
         }
@@ -168,7 +170,8 @@ enum DocumentAST {
         return scopedRanges.contains { NSIntersectionRange($0, range).length > 0 }
     }
 
-    private static func node(for block: Block, ns: NSString, scopedRanges: [NSRange]?, registry: ExtensionRegistry) -> BlockNode {
+    private static func node(for block: Block, ns: NSString, scopedRanges: [NSRange]?, itemStarts: ListItemStarts?,
+                             registry: ExtensionRegistry) -> BlockNode {
         let scoped = inScope(block.range, scopedRanges)
         switch block.kind {
         case .paragraph:
@@ -185,6 +188,7 @@ enum DocumentAST {
                 block.range,
                 ns,
                 scopedRanges: scopedRanges,
+                itemStarts: itemStarts,
                 registry: registry
             )
         case .fencedCode:
@@ -291,6 +295,7 @@ enum DocumentAST {
         _ range: NSRange,
         _ ns: NSString,
         scopedRanges: [NSRange]? = nil,
+        itemStarts: ListItemStarts? = nil,
         registry: ExtensionRegistry = .empty
     ) -> BlockNode {
         let lineRanges: [NSRange]
@@ -338,17 +343,22 @@ enum DocumentAST {
         var items: [ListItem] = []
         items.reserveCapacity(lineRanges.count)
         for line in lineRanges {
-            if BlockParser.isListItem(ns.substring(with: line)) {
+            if isItemLine(line, ns, itemStarts: itemStarts) {
                 items.append(listItem(line, ns, scoped: true, registry: registry))
             } else {
-                items.append(continuationItem(line, ns, in: range, registry: registry))
+                items.append(continuationItem(line, ns, in: range, itemStarts: itemStarts, registry: registry))
             }
         }
         return .list(range: range, items: items)
     }
 
+    private static func isItemLine(_ line: NSRange, _ ns: NSString, itemStarts: ListItemStarts?) -> Bool {
+        if let itemStarts { return itemStarts.startsItem(line) }
+        return BlockParser.isListItem(ns.substring(with: line))
+    }
+
     private static func continuationItem(_ lineRange: NSRange, _ ns: NSString, in block: NSRange,
-                                         registry: ExtensionRegistry) -> ListItem {
+                                         itemStarts: ListItemStarts?, registry: ExtensionRegistry) -> ListItem {
         let end = NSMaxRange(lineRange)
         var i = lineRange.location
         while i < end, ns.character(at: i) == space || ns.character(at: i) == tab { i += 1 }
@@ -358,15 +368,15 @@ enum DocumentAST {
         return ListItem(range: lineRange, marker: NSRange(location: i, length: 0), ordered: false, number: nil,
                         checkbox: nil, checked: false, indent: i - lineRange.location,
                         contentRange: content, inlines: InlineParser.parse(ns, range: content, registry: registry),
-                        continuationOf: owningItemLine(above: lineRange, ns, in: block))
+                        continuationOf: owningItemLine(above: lineRange, ns, in: block, itemStarts: itemStarts))
     }
 
-    private static func owningItemLine(above lineRange: NSRange, _ ns: NSString, in block: NSRange) -> NSRange {
+    private static func owningItemLine(above lineRange: NSRange, _ ns: NSString, in block: NSRange, itemStarts: ListItemStarts?) -> NSRange {
         var cursor = lineRange.location
         while cursor > 0 {
             let previous = ns.lineRange(for: NSRange(location: cursor - 1, length: 0))
+            if isItemLine(previous, ns, itemStarts: itemStarts) { return previous }
             let text = ns.substring(with: previous)
-            if BlockParser.isListItem(text) { return previous }
             let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             if previous.location < block.location, !isBlank, !BlockParser.isListContinuation(text) { break }
             cursor = previous.location

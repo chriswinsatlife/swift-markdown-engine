@@ -522,9 +522,8 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         pendingExtFenceTouched = false
         let previousFrontMatterRange = frontMatterRange
         frontMatterRange = parsed.blocks.frontMatterRange
-        if let blockStructureScope = BlockStructureChange.changedRange(from: previousStructureBlocks, to: parsed.blocks, lengthDelta: lengthDelta, documentLength: fullLength) {
-            candidates.append(blockStructureScope)
-        }
+        let blockStructureScope = BlockStructureChange.changedRange(from: previousStructureBlocks, to: parsed.blocks, lengthDelta: lengthDelta, documentLength: fullLength)
+        if let blockStructureScope { candidates.append(blockStructureScope) }
         previousStructureBlocks = parsed.blocks
         if let ownedCodeScope = ListGeometry.ownedCodeScope(ofEditedRange: safeEditedRange, in: fullText, blocks: parsed.blocks) {
             candidates.append(ownedCodeScope)
@@ -556,8 +555,8 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
             in: fullText, storage: tv.textStorage) {
             candidates.append(quoteScope)
         }
-        if pendingListStructureEdit || isUndoRedo {
-            if let depthScope = ListGeometry.depthScope(ofEditedRange: safeEditedRange, in: fullText, storage: tv.textStorage) {
+        if pendingListStructureEdit || isUndoRedo || blockStructureScope != nil {
+            if let depthScope = ListGeometry.depthScope(ofEditedRange: safeEditedRange, in: fullText, storage: tv.textStorage, itemStarts: ListItemStarts.collect(from: parsed.blocks)) {
                 candidates.append(depthScope)
             }
             let blocks = parsed.blocks

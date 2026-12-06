@@ -53,6 +53,7 @@ extension BlockParser {
         }
 
         var listCodeRanges = tree.listFencedCodeRanges[...]
+        var itemStarts = tree.listItemStarts[...]
         for child in tree.root.children {
             var node = tree.nodes[child]
             guard node.range.length > 0 else { continue }
@@ -88,7 +89,18 @@ extension BlockParser {
                     let blank = blankLines[index]
                     var end = index
                     while end + 1 <= stop, blankLines[end + 1] == blank { end += 1 }
-                    blocks.append(Block(kind: blank ? .blank : .list, range: span(index, end)))
+                    let chunk = span(index, end)
+                    if blank {
+                        blocks.append(Block(kind: .blank, range: chunk))
+                    } else {
+                        while let start = itemStarts.first, start + bodyStart < chunk.location { itemStarts = itemStarts.dropFirst() }
+                        var chunkStarts: [Int] = []
+                        while let start = itemStarts.first, start + bodyStart < NSMaxRange(chunk) {
+                            chunkStarts.append(start + bodyStart)
+                            itemStarts = itemStarts.dropFirst()
+                        }
+                        blocks.append(Block(kind: .list, range: chunk, itemStarts: chunkStarts))
+                    }
                     index = end + 1
                 }
             } else {

@@ -338,10 +338,10 @@ extension NativeTextViewCoordinator {
             in: fullText, storage: tv.textStorage) {
             effectiveParagraphCandidates.append(quoteScope)
         }
-        let listStructureChanged = pendingListStructureEdit || isUndoRedo
+        let listStructureChanged = pendingListStructureEdit || isUndoRedo || blockStructureScope != nil
         pendingListStructureEdit = false
         if listStructureChanged {
-            if let depthScope = ListGeometry.depthScope(ofEditedRange: safeEditedRange, in: fullText, storage: tv.textStorage) {
+            if let depthScope = ListGeometry.depthScope(ofEditedRange: safeEditedRange, in: fullText, storage: tv.textStorage, itemStarts: ListItemStarts.collect(from: parsed.blocks)) {
                 effectiveParagraphCandidates.append(depthScope)
             }
             let editBlocks = parsed.blocks
