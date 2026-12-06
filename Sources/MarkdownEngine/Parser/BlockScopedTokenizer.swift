@@ -177,11 +177,38 @@ extension MarkdownTokenizer {
             inline = content.length > 0
                 ? InlineASTAdapter.tokens(from: InlineParser.parse(ns, range: content, registry: registry))
                 : []
+        } else if kind == .blockquote {
+            let ns = sub as NSString
+            inline = QuoteListGeometry.inlineSegments(in: NSRange(location: 0, length: ns.length), scopedRanges: nil, ns: ns)
+                .flatMap { segment in
+                    cachedQuoteSegmentInlineTokens(ns.substring(with: segment), registry: registry).map { $0.shifted(by: segment.location) }
+                }
         } else {
             inline = InlineASTAdapter.tokens(from: InlineParser.parse(sub, registry: registry))
         }
         let computed = blockLevel + inline
 
+        blockTokenLock.lock()
+        if blockTokenCache[key] == nil {
+            blockTokenCache[key] = computed
+            blockTokenOrder.append(key)
+            if blockTokenOrder.count > blockTokenCacheCap {
+                blockTokenCache[blockTokenOrder.removeFirst()] = nil
+            }
+        }
+        blockTokenLock.unlock()
+        return computed
+    }
+
+    private static func cachedQuoteSegmentInlineTokens(_ segment: String, registry: ExtensionRegistry) -> [MarkdownToken] {
+        let key = "\u{1E}" + registry.fingerprint + "\u{1F}" + segment
+        blockTokenLock.lock()
+        if let cached = blockTokenCache[key] {
+            blockTokenLock.unlock()
+            return cached
+        }
+        blockTokenLock.unlock()
+        let computed = InlineASTAdapter.tokens(from: InlineParser.parse(segment, registry: registry))
         blockTokenLock.lock()
         if blockTokenCache[key] == nil {
             blockTokenCache[key] = computed

@@ -493,28 +493,8 @@ enum MarkdownASTStyler {
         ps.paragraphSpacingBefore = 0
         ps.defaultTabInterval = ctx.config.lists.indentPerLevel
         let depth = ctx.listDepths[item.marker.location] ?? ListGeometry.depth(ofItemLineAt: item.range.location, in: ctx.ns)
-        let column = ListGeometry.markerColumnWidth(for: ctx.baseFont, style: ctx.config.lists)
-        let columnStart = CGFloat(depth) * ListGeometry.nestingIndent(for: ctx.baseFont, style: ctx.config.lists)
-        let lead = item.ordered && item.checkbox == nil ? max(0, column - markerWidth) : 0
-        let markerStart = columnStart + lead
-        var tabCount = 0
-        var markerX = markerStart
-        for index in wsRange.location ..< NSMaxRange(wsRange) where ctx.ns.character(at: index) == 0x09 {
-            tabCount += 1
-        }
-        if tabCount > 0 {
-            ps.tabStops = (1 ... tabCount).map {
-                NSTextTab(textAlignment: .left, location: $0 == tabCount ? markerStart : columnStart * CGFloat($0) / CGFloat(tabCount))
-            }
-            ps.firstLineHeadIndent = 0
-        } else {
-            ps.tabStops = []
-            let whitespaceWidth = wsRange.length > 0 ? HeadingHelpers.textWidth(ctx.ns.substring(with: wsRange), font: ctx.baseFont) : 0
-            ps.firstLineHeadIndent = max(0, markerStart - whitespaceWidth)
-            markerX = max(markerStart, whitespaceWidth)
-        }
-        let markerGap = max(0, column - lead - markerWidth)
-        ps.headIndent = markerX + markerWidth + markerGap
+        let markerGap = applyListLineIndent(ps, whitespace: wsRange, markerWidth: markerWidth,
+                                            rightAligned: item.ordered && item.checkbox == nil, depth: depth, base: 0, ctx: ctx)
         if item.marker.length > 0 { attrs.append((item.marker, [.listDepth: depth])) }
         attrs.append((line, [.paragraphStyle: ps]))
         if markerGap > 0, !item.ordered, item.marker.length > 0 {
@@ -821,8 +801,10 @@ enum MarkdownASTStyler {
             styleInlines(inlines, font: headingFont, ctx: ctx, into: &attrs)
 
         case .blockquote(let range, let inlines):
-            styleBlockquote(range: range, ctx: ctx, into: &attrs)
+            var hiddenQuoteMarkers: [StyledRange] = []
+            styleBlockquote(range: range, ctx: ctx, into: &attrs, hiddenMarkers: &hiddenQuoteMarkers)
             styleInlines(inlines, font: font, ctx: ctx, into: &attrs)
+            attrs.append(contentsOf: hiddenQuoteMarkers)
 
         case .list(let listRange, let items):
             let itemSpacing = ctx.baseFont.pointSize * ctx.config.lists.itemSpacingInEms
@@ -904,47 +886,140 @@ enum MarkdownASTStyler {
     }
 
     /// Per-line blockquote: indent, mute content, hide/show `>` markers, tag first char with bar level.
-    private static func styleBlockquote(range: NSRange, ctx: Ctx, into attrs: inout [StyledRange]) {
+    private static func applyListLineIndent(_ ps: NSMutableParagraphStyle, whitespace wsRange: NSRange, markerWidth: CGFloat,
+                                            rightAligned: Bool, depth: Int, base: CGFloat, ctx: Ctx) -> CGFloat {
+        let column = ListGeometry.markerColumnWidth(for: ctx.baseFont, style: ctx.config.lists)
+        let columnStart = base + CGFloat(depth) * ListGeometry.nestingIndent(for: ctx.baseFont, style: ctx.config.lists)
+        let lead = rightAligned ? max(0, column - markerWidth) : 0
+        let markerStart = columnStart + lead
+        var tabCount = 0
+        var markerX = markerStart
+        for index in wsRange.location ..< NSMaxRange(wsRange) where ctx.ns.character(at: index) == 0x09 {
+            tabCount += 1
+        }
+        if tabCount > 0 {
+            ps.tabStops = (1 ... tabCount).map {
+                NSTextTab(textAlignment: .left,
+                          location: $0 == tabCount ? markerStart : base + (columnStart - base) * CGFloat($0) / CGFloat(tabCount))
+            }
+            ps.firstLineHeadIndent = base
+        } else {
+            ps.tabStops = []
+            let whitespaceWidth = wsRange.length > 0 ? HeadingHelpers.textWidth(ctx.ns.substring(with: wsRange), font: ctx.baseFont) : 0
+            ps.firstLineHeadIndent = max(base, markerStart - whitespaceWidth)
+            markerX = max(markerStart, base + whitespaceWidth)
+        }
+        let markerGap = max(0, column - lead - markerWidth)
+        ps.headIndent = markerX + markerWidth + markerGap
+        return markerGap
+    }
+
+    private struct QuotedListItem {
+        let depth: Int
+        let marker: NSRange
+        let markerGroup: NSRange
+        let ordered: Bool
+        let markerGap: CGFloat
+        let followsListLine: Bool
+    }
+
+    private struct QuotedListOwner {
+        let whitespace: NSRange
+        let markerGroup: NSRange
+        let ordered: Bool
+        let depth: Int
+        let level: Int
+        var contentX: CGFloat?
+    }
+
+    private static func quoteTextIndent(level: Int) -> CGFloat {
         let indentPerLevel = MarkdownTextLayoutFragment.blockquoteIndentPerLevel
-        var lineStart = range.location
-        let end = NSMaxRange(range)
+        return CGFloat(level) * indentPerLevel + indentPerLevel * 0.5
+    }
+
+    private static func quotedItemIndent(_ paragraph: NSMutableParagraphStyle, owner: QuotedListOwner, ctx: Ctx) -> CGFloat {
+        let markerWidth = HeadingHelpers.textWidth(ctx.ns.substring(with: owner.markerGroup), font: ctx.baseFont)
+        return applyListLineIndent(paragraph, whitespace: owner.whitespace, markerWidth: markerWidth,
+                                   rightAligned: owner.ordered, depth: owner.depth, base: quoteTextIndent(level: owner.level), ctx: ctx)
+    }
+
+    private static func advanceQuotedList(_ tracker: inout QuoteListGeometry.Tracker, owners: inout [QuotedListOwner],
+                                          quote: QuoteListGeometry.Line, styled: Bool, ctx: Ctx)
+        -> (paragraph: NSMutableParagraphStyle?, item: QuotedListItem?) {
+        let step = tracker.advance(quote, in: ctx.ns)
+        switch step {
+        case .blank, .plain:
+            owners.removeSubrange(min(owners.count, tracker.contentColumns.count)...)
+            return (nil, nil)
+        case let .item(depth, whitespace, marker, markerGroup, ordered, followsListLine):
+            owners.removeSubrange(min(owners.count, depth)...)
+            owners.append(QuotedListOwner(whitespace: whitespace, markerGroup: markerGroup, ordered: ordered,
+                                          depth: depth, level: quote.level, contentX: nil))
+            guard styled else { return (nil, nil) }
+            let paragraph = NSMutableParagraphStyle()
+            let markerGap = quotedItemIndent(paragraph, owner: owners[owners.count - 1], ctx: ctx)
+            owners[owners.count - 1].contentX = paragraph.headIndent
+            return (paragraph, QuotedListItem(depth: depth, marker: marker, markerGroup: markerGroup, ordered: ordered,
+                                              markerGap: markerGap, followsListLine: followsListLine))
+        case let .continuation(ownerDepth, whitespace):
+            owners.removeSubrange(min(owners.count, ownerDepth + 1)...)
+            guard styled, ownerDepth < owners.count else { return (nil, nil) }
+            let ownerX: CGFloat
+            if let cached = owners[ownerDepth].contentX {
+                ownerX = cached
+            } else {
+                let measured = NSMutableParagraphStyle()
+                _ = quotedItemIndent(measured, owner: owners[ownerDepth], ctx: ctx)
+                owners[ownerDepth].contentX = measured.headIndent
+                ownerX = measured.headIndent
+            }
+            let base = quoteTextIndent(level: quote.level)
+            let paragraph = NSMutableParagraphStyle()
+            if (whitespace.location ..< NSMaxRange(whitespace)).contains(where: { ctx.ns.character(at: $0) == 0x09 }) {
+                paragraph.tabStops = [NSTextTab(textAlignment: .left, location: ownerX)]
+                paragraph.firstLineHeadIndent = base
+                paragraph.headIndent = ownerX
+            } else {
+                let whitespaceWidth = whitespace.length > 0 ? HeadingHelpers.textWidth(ctx.ns.substring(with: whitespace), font: ctx.baseFont) : 0
+                paragraph.tabStops = []
+                paragraph.firstLineHeadIndent = max(base, ownerX - whitespaceWidth)
+                paragraph.headIndent = paragraph.firstLineHeadIndent + whitespaceWidth
+            }
+            return (paragraph, nil)
+        }
+    }
+
+    private static func styleBlockquote(range: NSRange, ctx: Ctx, into attrs: inout [StyledRange], hiddenMarkers: inout [StyledRange]) {
+        let end = min(NSMaxRange(range), ctx.scopedRanges.map { scopes in
+            scopes.filter { NSIntersectionRange($0, range).length > 0 }.map { NSMaxRange($0) }.max() ?? range.location
+        } ?? NSMaxRange(range))
+        var tracker = QuoteListGeometry.Tracker()
+        var owners: [QuotedListOwner] = []
+        var lineStart = QuoteListGeometry.runStart(beforeLineAt: ctx.ns.lineRange(for: NSRange(location: range.location, length: 0)).location, in: ctx.ns)
         while lineStart < end {
             let line = ctx.ns.lineRange(for: NSRange(location: lineStart, length: 0))
-            let lineEnd = NSMaxRange(line)
-            var i = line.location
-            var indent = 0
-            while i < lineEnd, indent < 3, ctx.ns.character(at: i) == 0x20 || ctx.ns.character(at: i) == 0x09 {
-                i += 1; indent += 1
-            }
-            let markerStart = i
-            var level = 0
-            var j = i
-            while j < lineEnd, ctx.ns.character(at: j) == 0x3E /* > */ {
-                level += 1; j += 1
-                if j < lineEnd, ctx.ns.character(at: j) == 0x20 || ctx.ns.character(at: j) == 0x09 { j += 1 }
-            }
-            defer { lineStart = lineEnd }
-            guard level > 0 else { continue }
+            lineStart = NSMaxRange(line)
+            guard let quote = QuoteListGeometry.line(at: line.location, in: ctx.ns) else { continue }
+            let styled = line.location >= range.location && ctx.inScope(line)
+            let enteringState = tracker.signature
+            let listed = advanceQuotedList(&tracker, owners: &owners, quote: quote, styled: styled, ctx: ctx)
+            guard styled else { continue }
+            let markerRange = quote.markerRange
+            let contentRange = quote.contentRange
+            let tokenRange = quote.tokenRange
 
-            var contentEnd = lineEnd
-            if contentEnd > j {
-                let last = ctx.ns.character(at: contentEnd - 1)
-                if last == 0x0A || last == 0x0D { contentEnd -= 1 }
-            }
-            let markerRange = NSRange(location: markerStart, length: j - markerStart)
-            let contentRange = NSRange(location: j, length: max(0, contentEnd - j))
-            let tokenRange = NSRange(location: line.location, length: contentEnd - line.location)
-
-            let textIndent = CGFloat(level) * indentPerLevel + indentPerLevel * 0.5
+            let textIndent = quoteTextIndent(level: quote.level)
             let para = NSMutableParagraphStyle()
-            para.firstLineHeadIndent = textIndent
-            para.headIndent = textIndent
+            para.firstLineHeadIndent = listed.paragraph?.firstLineHeadIndent ?? textIndent
+            para.headIndent = listed.paragraph?.headIndent ?? textIndent
+            if let tabStops = listed.paragraph?.tabStops, !tabStops.isEmpty { para.tabStops = tabStops }
             let lineHeight = ctx.baseLineHeight + ctx.config.blockquote.extraLineHeight
             para.minimumLineHeight = lineHeight
             para.maximumLineHeight = lineHeight
-            // Inner quote lines stay tight (0); the LAST line gets the normal
-            para.paragraphSpacing = (lineEnd >= end) ? ctx.baseParagraphSpacing : 0
-            para.paragraphSpacingBefore = 0
+            let endsQuote = QuoteListGeometry.line(at: NSMaxRange(line), in: ctx.ns) == nil
+            para.paragraphSpacing = endsQuote ? ctx.baseParagraphSpacing : 0
+            para.paragraphSpacingBefore = listed.item?.followsListLine == true
+                ? ctx.baseFont.pointSize * ctx.config.lists.itemSpacingInEms : 0
             attrs.append((ctx.ns.paragraphRange(for: tokenRange), [.paragraphStyle: para]))
 
             if contentRange.length > 0 {
@@ -953,10 +1028,18 @@ enum MarkdownASTStyler {
             if ctx.isActive(tokenRange) {
                 attrs.append((markerRange, [.foregroundColor: ctx.theme.mutedText]))
             } else {
-                attrs.append((markerRange, [.foregroundColor: NSColor.clear, .font: ctx.inlineMarkerFont]))
+                hiddenMarkers.append((markerRange, [.foregroundColor: NSColor.clear, .font: ctx.inlineMarkerFont]))
             }
-            // Whole line, not just the first char, so each soft-wrapped visual line
-            attrs.append((tokenRange, [.blockquoteLevel: level]))
+            if let item = listed.item, !item.ordered, item.marker.length > 0 {
+                attrs.append((item.marker, [.listDepth: item.depth]))
+                if item.markerGap > 0 {
+                    attrs.append((NSRange(location: NSMaxRange(item.marker) - 1, length: 1), [.kern: item.markerGap]))
+                }
+                if !NSLocationInRange(ctx.caret, item.markerGroup) {
+                    attrs.append((item.marker, [.bulletMarker: true, .foregroundColor: NSColor.clear]))
+                }
+            }
+            attrs.append((tokenRange, [.blockquoteLevel: quote.level, .quoteListState: enteringState]))
         }
     }
 

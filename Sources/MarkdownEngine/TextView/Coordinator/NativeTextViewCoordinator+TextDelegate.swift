@@ -326,6 +326,12 @@ extension NativeTextViewCoordinator {
         // block. Numbers ABOVE are unchanged and the styler's backward seed
         // feeds the count in, so forward-only from the edit is enough. A plain
         // content edit shifts no number and keeps the default paragraph scope.
+        if let quoteScope = QuoteListGeometry.restyleScope(
+            ofEditedRange: safeEditedRange,
+            restyledThrough: max(NSMaxRange(paragraphRange), nextParagraph.location == NSNotFound ? 0 : NSMaxRange(nextParagraph)),
+            in: fullText, storage: tv.textStorage) {
+            effectiveParagraphCandidates.append(quoteScope)
+        }
         let listStructureChanged = pendingListStructureEdit || isUndoRedo
         pendingListStructureEdit = false
         if listStructureChanged {

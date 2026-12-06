@@ -540,6 +540,12 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         candidates += tokenRestyleParagraphs(in: fullText, tokens: parsed.tokens,
                                              current: activeTokenIndices, previous: preEditActive)
         let isUndoRedo = tv.undoManager?.isUndoing == true || tv.undoManager?.isRedoing == true
+        if let quoteScope = QuoteListGeometry.restyleScope(
+            ofEditedRange: safeEditedRange,
+            restyledThrough: max(NSMaxRange(paragraphRange), nextParagraph.location == NSNotFound ? 0 : NSMaxRange(nextParagraph)),
+            in: fullText, storage: tv.textStorage) {
+            candidates.append(quoteScope)
+        }
         if pendingListStructureEdit || isUndoRedo {
             if let depthScope = ListGeometry.depthScope(ofEditedRange: safeEditedRange, in: fullText, storage: tv.textStorage) {
                 candidates.append(depthScope)

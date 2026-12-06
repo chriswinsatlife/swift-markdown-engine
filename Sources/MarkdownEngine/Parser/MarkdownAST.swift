@@ -175,7 +175,10 @@ enum DocumentAST {
         case .heading:
             return heading(block.range, ns, scoped: scoped, registry: registry)
         case .blockquote:
-            return .blockquote(range: block.range, inlines: scoped ? InlineParser.parse(ns, range: block.range, registry: registry) : [])
+            return .blockquote(range: block.range, inlines: scoped
+                ? QuoteListGeometry.inlineSegments(in: block.range, scopedRanges: scopedRanges, ns: ns)
+                    .flatMap { InlineParser.parse(ns, range: $0, registry: registry) }
+                : [])
         case .list:
             return list(
                 block.range,

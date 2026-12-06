@@ -150,6 +150,10 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             bounds.origin.x = -layoutFragmentFrame.origin.x
             bounds.size.width = containerWidth
         }
+        if hasBlockquote, bounds.minY > 0 {
+            bounds.size.height += bounds.minY
+            bounds.origin.y = 0
+        }
         // Extend bounds to cover block images that render below the text line
         // (visibleSource mode uses paragraphSpacing to create space for the image).
         for rect in blockImageRects(at: .zero) {
@@ -882,10 +886,18 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             if let level = ts.attribute(.blockquoteLevel, at: docStart, effectiveRange: nil) as? Int {
                 // tb.origin.y is already relative to this layout fragment.
                 let barY = point.y + tb.origin.y
+                var levelAbove = 0
+                if lr.location == 0, tb.origin.y > 0, fragLocation > 0,
+                   let style = ts.attribute(.paragraphStyle, at: docStart, effectiveRange: nil) as? NSParagraphStyle,
+                   style.paragraphSpacingBefore > 0 {
+                    let previousLine = (ts.string as NSString).lineRange(for: NSRange(location: fragLocation - 1, length: 0))
+                    levelAbove = ts.attribute(.blockquoteLevel, at: previousLine.location, effectiveRange: nil) as? Int ?? 0
+                }
                 for i in 0..<level {
                     let barX = leftEdge + CGFloat(i) * indentPerLevel + indentPerLevel * 0.25
+                    let top = i < levelAbove ? point.y : barY
                     NSBezierPath(rect: CGRect(
-                        x: barX, y: barY, width: barWidth, height: tb.height
+                        x: barX, y: top, width: barWidth, height: tb.height + barY - top
                     )).fill()
                 }
             }
@@ -929,11 +941,12 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             // reveal is caret-based and doesn't fire for selections — an earlier
             // selection-skip here drew nothing over the cleared char, which left
             // an empty slot wherever the selection anchor wasn't in the marker.)
+            let markerColor = ts.attribute(.blockquoteLevel, at: attrRange.location, effectiveRange: nil) == nil ? theme.bodyText : theme.mutedText
             let isSelected = selectionRanges.contains(where: { NSIntersectionRange($0, attrRange).length > 0 })
             let raw = storageString.substring(with: attrRange)
             if isSelected {
                 (raw as NSString).draw(at: CGPoint(x: pos.x, y: pos.baselineY - font.ascender),
-                                       withAttributes: [.font: font, .foregroundColor: theme.bodyText])
+                                       withAttributes: [.font: font, .foregroundColor: markerColor])
                 return
             }
             guard let shape = ListGeometry.bulletShape(depth: depth, for: font, style: configuration.lists) else { return }
@@ -944,7 +957,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             context.translateBy(x: pos.x + (column - shape.advance) / 2, y: bulletBaselineY)
             context.scaleBy(x: 1, y: -1)
             context.addPath(shape.path)
-            theme.bodyText.setFill()
+            markerColor.setFill()
             context.fillPath()
             context.restoreGState()
         }
