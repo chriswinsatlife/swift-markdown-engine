@@ -19,15 +19,15 @@ enum MarkdownTokenizer {
 
     static func extractLanguage(from token: MarkdownToken, in text: String) -> String? {
         guard token.kind == .codeBlock,
-              let openingMarker = token.markerRanges.first,
-              openingMarker.length > 4 else { return nil }
+              let openingMarker = token.markerRanges.first else { return nil }
 
         let nsText = text as NSString
-        let langRange = NSRange(location: openingMarker.location + 3, length: openingMarker.length - 4)
-
-        guard langRange.location + langRange.length <= nsText.length else { return nil }
-
-        let langString = nsText.substring(with: langRange).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard openingMarker.location >= 0, NSMaxRange(openingMarker) <= nsText.length, openingMarker.length > 0 else { return nil }
+        let fenceUnit = nsText.character(at: openingMarker.location)
+        var infoStart = openingMarker.location
+        while infoStart < NSMaxRange(openingMarker), nsText.character(at: infoStart) == fenceUnit { infoStart += 1 }
+        let langString = nsText.substring(with: NSRange(location: infoStart, length: NSMaxRange(openingMarker) - infoStart))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return langString.isEmpty ? nil : langString
     }
 }

@@ -68,9 +68,9 @@ extension NativeTextViewCoordinator {
         // the backtick census (a stale count from the previous document would
         // force a spurious full-document restyle on the first keystroke).
         parseState.invalidate()
-        pendingBacktickWindow = nil
-        backtickCensusNeedsRescan = false
-        previousBacktickCount = MarkdownDetection.tripleBacktickCount(in: nsDisplay)
+        pendingFenceRunWindow = nil
+        fenceRunCensusNeedsRescan = false
+        previousFenceRunCount = MarkdownDetection.fenceRunCount(in: nsDisplay)
         frontMatterRange = nil
         let fullRange = NSRange(location: 0, length: nsDisplay.length)
 

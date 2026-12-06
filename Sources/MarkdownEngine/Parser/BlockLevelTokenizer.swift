@@ -45,7 +45,7 @@ enum BlockLevelTokenizer {
     /// Block-level tokens for one block substring, dispatched by its kind.
     static func tokens(for kind: BlockKind, in sub: NSString, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
         switch kind {
-        case .fencedCode:  return codeBlock(in: sub)
+        case .fencedCode, .listFencedCode: return codeBlock(in: sub)
         case .frontMatter: return []
         case .heading:     return heading(in: sub)
         case .blockquote:  return blockquote(in: sub)
@@ -174,27 +174,24 @@ enum BlockLevelTokenizer {
         let len = s.length
         guard len >= 3 else { return [] }
         let afterOpenLine = line(in: s, from: 0).nextStart
-        var lineStart = afterOpenLine
-        var closingStart = -1
-        while lineStart < len {
-            if lineStart + 3 <= len,
-               s.character(at: lineStart) == backtick,
-               s.character(at: lineStart + 1) == backtick,
-               s.character(at: lineStart + 2) == backtick {
-                closingStart = lineStart
-                break
-            }
-            let next = line(in: s, from: lineStart).nextStart
-            if next <= lineStart { break }
-            lineStart = next
+        guard let opening = FencedCodeLines.fenceRun(in: NSRange(location: 0, length: afterOpenLine), ns: s) else { return [] }
+        let openingMarker = NSRange(location: opening.start, length: afterOpenLine - opening.start)
+        let lastLine = s.lineRange(for: NSRange(location: len - 1, length: 0))
+        if lastLine.location >= afterOpenLine, FencedCodeLines.closes(opening, line: lastLine, ns: s),
+           let closing = FencedCodeLines.fenceRun(in: lastLine, ns: s) {
+            return [MarkdownToken(
+                kind: .codeBlock,
+                range: NSRange(location: 0, length: closing.start + closing.length),
+                contentRange: NSRange(location: afterOpenLine, length: lastLine.location - afterOpenLine),
+                markerRanges: [openingMarker, NSRange(location: closing.start, length: closing.length)])]
         }
-        guard closingStart >= 0 else { return [] }   // no closing fence → legacy didn't match
+        var contentEnd = len
+        while contentEnd > afterOpenLine, s.character(at: contentEnd - 1) == lf || s.character(at: contentEnd - 1) == cr { contentEnd -= 1 }
         return [MarkdownToken(
             kind: .codeBlock,
-            range: NSRange(location: 0, length: closingStart + 3),
-            contentRange: NSRange(location: afterOpenLine, length: closingStart - afterOpenLine),
-            markerRanges: [NSRange(location: 0, length: afterOpenLine),
-                           NSRange(location: closingStart, length: 3)])]
+            range: NSRange(location: 0, length: max(contentEnd, line(in: s, from: 0).contentEnd)),
+            contentRange: NSRange(location: afterOpenLine, length: max(0, contentEnd - afterOpenLine)),
+            markerRanges: [openingMarker])]
     }
 
     // MARK: - Table  (legacy header `|…|` + separator `|-…-|` + data rows)

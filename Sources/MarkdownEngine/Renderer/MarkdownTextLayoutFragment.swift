@@ -335,10 +335,14 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         let nsContext = NSGraphicsContext(cgContext: context, flipped: true)
         NSGraphicsContext.current = nsContext
 
+        let horizontalIndent = (textLayoutManager?.textContainer?.textView as? NativeTextView)?.configuration.codeBlock.horizontalIndent
+            ?? CodeBlockStyle.default.horizontalIndent
+        let paragraphIndent = (ts.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0
+        let containerInset = min(containerWidth, max(0, paragraphIndent - horizontalIndent))
         let bgRect = CGRect(
-            x: point.x - layoutFragmentFrame.origin.x,
+            x: point.x - layoutFragmentFrame.origin.x + containerInset,
             y: snappedY,
-            width: containerWidth,
+            width: containerWidth - containerInset,
             height: snappedMaxY - snappedY
         )
 

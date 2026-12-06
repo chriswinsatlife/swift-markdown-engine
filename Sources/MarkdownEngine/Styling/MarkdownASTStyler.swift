@@ -110,7 +110,7 @@ enum MarkdownASTStyler {
         }
         for block in blocks {
             switch block {
-            case .codeBlock(let range): ranges.append(range)
+            case .codeBlock(let range), .listCodeBlock(let range): ranges.append(range)
             case .frontMatter(let block): ranges.append(block.range)
             case .paragraph(_, let inlines), .heading(_, _, _, let inlines), .blockquote(_, let inlines):
                 walk(inlines)
@@ -366,7 +366,7 @@ enum MarkdownASTStyler {
                 if let previousItemEnd, previousItemEnd < NSMaxRange(listRange) {
                     contiguousEnd = previousItemEnd
                 }
-            case .blank:
+            case .blank, .listCodeBlock:
                 break                     // blank lines keep the count (spacing, not a reset)
             case .paragraph(_, let inlines) where inlines.isEmpty:
                 break                     // an empty paragraph line is spacing too
@@ -822,6 +822,8 @@ enum MarkdownASTStyler {
 
         case .codeBlock(let range):
             styleCodeBlock(range: range, ctx: ctx, into: &attrs)
+        case .listCodeBlock(let range):
+            styleListCodeBlock(range: range, ctx: ctx, into: &attrs)
         case .thematicBreak(let range):
             styleThematicBreak(range: range, ctx: ctx, into: &attrs)
         case .frontMatter(let block):
@@ -945,25 +947,25 @@ enum MarkdownASTStyler {
 
     private static func advanceQuotedList(_ tracker: inout QuoteListGeometry.Tracker, owners: inout [QuotedListOwner],
                                           quote: QuoteListGeometry.Line, styled: Bool, ctx: Ctx)
-        -> (paragraph: NSMutableParagraphStyle?, item: QuotedListItem?) {
+        -> (paragraph: NSMutableParagraphStyle?, item: QuotedListItem?, ownerContentX: CGFloat?) {
         let step = tracker.advance(quote, in: ctx.ns)
         switch step {
         case .blank, .plain:
             owners.removeSubrange(min(owners.count, tracker.contentColumns.count)...)
-            return (nil, nil)
+            return (nil, nil, nil)
         case let .item(depth, whitespace, marker, markerGroup, ordered, followsListLine):
             owners.removeSubrange(min(owners.count, depth)...)
             owners.append(QuotedListOwner(whitespace: whitespace, markerGroup: markerGroup, ordered: ordered,
                                           depth: depth, level: quote.level, contentX: nil))
-            guard styled else { return (nil, nil) }
+            guard styled else { return (nil, nil, nil) }
             let paragraph = NSMutableParagraphStyle()
             let markerGap = quotedItemIndent(paragraph, owner: owners[owners.count - 1], ctx: ctx)
             owners[owners.count - 1].contentX = paragraph.headIndent
             return (paragraph, QuotedListItem(depth: depth, marker: marker, markerGroup: markerGroup, ordered: ordered,
-                                              markerGap: markerGap, followsListLine: followsListLine))
+                                              markerGap: markerGap, followsListLine: followsListLine), nil)
         case let .continuation(ownerDepth, whitespace):
             owners.removeSubrange(min(owners.count, ownerDepth + 1)...)
-            guard styled, ownerDepth < owners.count else { return (nil, nil) }
+            guard styled, ownerDepth < owners.count else { return (nil, nil, nil) }
             let ownerX: CGFloat
             if let cached = owners[ownerDepth].contentX {
                 ownerX = cached
@@ -985,7 +987,7 @@ enum MarkdownASTStyler {
                 paragraph.firstLineHeadIndent = max(base, ownerX - whitespaceWidth)
                 paragraph.headIndent = paragraph.firstLineHeadIndent + whitespaceWidth
             }
-            return (paragraph, nil)
+            return (paragraph, nil, ownerX)
         }
     }
 
@@ -1010,9 +1012,17 @@ enum MarkdownASTStyler {
 
             let textIndent = quoteTextIndent(level: quote.level)
             let para = NSMutableParagraphStyle()
-            para.firstLineHeadIndent = listed.paragraph?.firstLineHeadIndent ?? textIndent
-            para.headIndent = listed.paragraph?.headIndent ?? textIndent
-            if let tabStops = listed.paragraph?.tabStops, !tabStops.isEmpty { para.tabStops = tabStops }
+            if tracker.lineIsCode {
+                let codeIndent = (listed.ownerContentX ?? textIndent) + ctx.config.codeBlock.horizontalIndent
+                para.firstLineHeadIndent = codeIndent
+                para.headIndent = codeIndent
+                para.tabStops = []
+                para.lineBreakMode = .byCharWrapping
+            } else {
+                para.firstLineHeadIndent = listed.paragraph?.firstLineHeadIndent ?? textIndent
+                para.headIndent = listed.paragraph?.headIndent ?? textIndent
+                if let tabStops = listed.paragraph?.tabStops, !tabStops.isEmpty { para.tabStops = tabStops }
+            }
             let lineHeight = ctx.baseLineHeight + ctx.config.blockquote.extraLineHeight
             para.minimumLineHeight = lineHeight
             para.maximumLineHeight = lineHeight
@@ -1024,6 +1034,10 @@ enum MarkdownASTStyler {
 
             if contentRange.length > 0 {
                 attrs.append((contentRange, [.foregroundColor: ctx.theme.mutedText]))
+            }
+            if tracker.lineIsCode {
+                styleQuotedCodeLine(contentRange, containerColumn: tracker.codeContainerColumn, isFence: tracker.lineIsFence,
+                                    active: ctx.isActive(tokenRange), ctx: ctx, into: &attrs)
             }
             if ctx.isActive(tokenRange) {
                 attrs.append((markerRange, [.foregroundColor: ctx.theme.mutedText]))
@@ -1040,6 +1054,32 @@ enum MarkdownASTStyler {
                 }
             }
             attrs.append((tokenRange, [.blockquoteLevel: quote.level, .quoteListState: enteringState]))
+        }
+    }
+
+    private static func styleQuotedCodeLine(_ contentRange: NSRange, containerColumn: Int, isFence: Bool, active: Bool,
+                                            ctx: Ctx, into attrs: inout [StyledRange]) {
+        let end = NSMaxRange(contentRange)
+        var index = contentRange.location
+        var column = 0
+        while index < end, column < containerColumn {
+            let unit = ctx.ns.character(at: index)
+            guard unit == 0x20 || unit == 0x09 else { break }
+            column += unit == 0x09 ? 4 - column % 4 : 1
+            index += 1
+        }
+        if index > contentRange.location {
+            attrs.append((NSRange(location: contentRange.location, length: index - contentRange.location),
+                          [.font: ctx.inlineMarkerFont, .foregroundColor: NSColor.clear]))
+        }
+        guard index < end else { return }
+        let code = NSRange(location: index, length: end - index)
+        attrs.append((code, [.font: ctx.codeFont, .spellingState: 0]))
+        if isFence {
+            var fenceStart = index
+            while fenceStart < end, ctx.ns.character(at: fenceStart) == 0x20 || ctx.ns.character(at: fenceStart) == 0x09 { fenceStart += 1 }
+            attrs.append((NSRange(location: fenceStart, length: end - fenceStart),
+                          [.foregroundColor: active ? ctx.theme.mutedText : NSColor.clear]))
         }
     }
 
@@ -1066,30 +1106,108 @@ enum MarkdownASTStyler {
         attrs.append((parts.closeFence, markerAttrs))
     }
 
-    /// Split a fenced-code range into open fence (+language), content, close fence, and language.
+    private static func styleListCodeBlock(range: NSRange, ctx: Ctx, into attrs: inout [StyledRange]) {
+        let parts = codeBlockParts(range, ctx.ns)
+        let openLine = ctx.ns.lineRange(for: NSRange(location: range.location, length: 0))
+        let fenceColumn = FencedCodeLines.fenceRun(in: openLine, ns: ctx.ns)?.column ?? 0
+        var contentX: CGFloat = 0
+        var containerColumn = 0
+        if let owner = listCodeOwner(beforeLineAt: openLine.location, fenceColumn: fenceColumn, ns: ctx.ns) {
+            containerColumn = owner.contentColumn
+            let ownerItem = DocumentAST.listItemHeader(owner.line, ctx.ns)
+            var scratch: [StyledRange] = []
+            contentX = styleListItem(ownerItem, displayNumber: ctx.orderedDisplayNumbers[ownerItem.marker.location],
+                                     paragraphSpacing: 0, ctx: ctx, into: &scratch) ?? 0
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.setParagraphStyle(ctx.codeParagraphStyle)
+        paragraph.firstLineHeadIndent = contentX + ctx.config.codeBlock.horizontalIndent
+        paragraph.headIndent = contentX + ctx.config.codeBlock.horizontalIndent
+        attrs.append((parts.codeRange, [
+            .font: ctx.codeFont, .backgroundColor: ctx.codeBackground, .paragraphStyle: paragraph, .spellingState: 0,
+        ]))
+        let lastParagraph = NSMutableParagraphStyle()
+        lastParagraph.setParagraphStyle(paragraph)
+        lastParagraph.paragraphSpacing = ctx.baseParagraphSpacing
+        attrs.append((ctx.ns.lineRange(for: NSRange(location: max(range.location, NSMaxRange(range) - 1), length: 0)),
+                      [.paragraphStyle: lastParagraph]))
+        let codeContent = ctx.ns.substring(with: parts.content)
+        if !codeContent.isEmpty,
+           let highlighted = ctx.config.services.syntaxHighlighter.highlight(code: codeContent, language: parts.language) {
+            highlighted.enumerateAttributes(in: NSRange(location: 0, length: highlighted.length)) { a, r, _ in
+                guard let fg = a[.foregroundColor] else { return }
+                attrs.append((NSRange(location: parts.content.location + r.location, length: r.length), [.foregroundColor: fg]))
+            }
+        }
+        let markerAttrs: [NSAttributedString.Key: Any] = ctx.isActive(range)
+            ? [.foregroundColor: ctx.theme.mutedText, .font: ctx.codeFont]
+            : [.foregroundColor: NSColor.clear, .font: ctx.codeFont]
+        attrs.append((parts.openFence, markerAttrs))
+        if parts.closeFence.length > 0 { attrs.append((parts.closeFence, markerAttrs)) }
+        var lineStart = range.location
+        let end = NSMaxRange(range)
+        while lineStart < end {
+            let line = ctx.ns.lineRange(for: NSRange(location: lineStart, length: 0))
+            var index = line.location
+            var column = 0
+            while index < NSMaxRange(line), column < containerColumn {
+                let unit = ctx.ns.character(at: index)
+                guard unit == 0x20 || unit == 0x09 else { break }
+                column += unit == 0x09 ? 4 - column % 4 : 1
+                index += 1
+            }
+            if index > line.location {
+                attrs.append((NSRange(location: line.location, length: index - line.location),
+                              [.font: ctx.inlineMarkerFont, .foregroundColor: NSColor.clear]))
+            }
+            lineStart = NSMaxRange(line)
+        }
+    }
+
+    private static func listCodeOwner(beforeLineAt location: Int, fenceColumn: Int, ns: NSString) -> (line: NSRange, contentColumn: Int)? {
+        var cursor = location
+        var linesRead = 0
+        while cursor > 0, linesRead < 4096 {
+            let line = ns.lineRange(for: NSRange(location: cursor - 1, length: 0))
+            if let columns = ListGeometry.columns(ofLineAt: line.location, in: ns), columns.content <= fenceColumn {
+                return (line, columns.content)
+            }
+            cursor = line.location
+            linesRead += 1
+        }
+        return nil
+    }
+
     private static func codeBlockParts(_ range: NSRange, _ ns: NSString)
         -> (codeRange: NSRange, openFence: NSRange, content: NSRange, closeFence: NSRange, language: String?) {
         let start = range.location
         let end = NSMaxRange(range)
-        var openEnd = start
-        while openEnd < end, ns.character(at: openEnd) != 0x0A { openEnd += 1 }
-        if openEnd < end { openEnd += 1 }
-        let openFence = NSRange(location: start, length: openEnd - start)
-
-        let lastLine = ns.lineRange(for: NSRange(location: max(start, end - 1), length: 0))
-        var bt = lastLine.location
-        while bt < NSMaxRange(lastLine), ns.character(at: bt) == 0x60 { bt += 1 }
-        let closeFence = NSRange(location: lastLine.location, length: bt - lastLine.location)
-        let codeRange = NSRange(location: start, length: NSMaxRange(closeFence) - start)
-        let content = NSRange(location: openEnd, length: max(0, lastLine.location - openEnd))
-
+        let openLine = NSIntersectionRange(ns.lineRange(for: NSRange(location: start, length: 0)), range)
+        let openEnd = NSMaxRange(openLine)
+        let opening = FencedCodeLines.fenceRun(in: openLine, ns: ns)
+        let fenceStart = opening?.start ?? start
+        let openFence = NSRange(location: fenceStart, length: openEnd - fenceStart)
         var language: String?
-        if openFence.length > 3 {
-            let raw = ns.substring(with: NSRange(location: start + 3, length: openFence.length - 3))
+        if let opening {
+            let infoStart = opening.start + opening.length
+            let raw = ns.substring(with: NSRange(location: infoStart, length: max(0, openEnd - infoStart)))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             language = raw.isEmpty ? nil : raw
         }
-        return (codeRange, openFence, content, closeFence, language)
+        let lastLine = ns.lineRange(for: NSRange(location: max(start, end - 1), length: 0))
+        if let opening, lastLine.location >= openEnd, FencedCodeLines.closes(opening, line: lastLine, ns: ns),
+           let closing = FencedCodeLines.fenceRun(in: lastLine, ns: ns) {
+            let closeFence = NSRange(location: closing.start, length: closing.length)
+            return (NSRange(location: start, length: NSMaxRange(closeFence) - start), openFence,
+                    NSRange(location: openEnd, length: lastLine.location - openEnd), closeFence, language)
+        }
+        var contentEnd = end
+        while contentEnd > openEnd, ns.character(at: contentEnd - 1) == 0x0A || ns.character(at: contentEnd - 1) == 0x0D { contentEnd -= 1 }
+        var openContentEnd = openEnd
+        while openContentEnd > start, ns.character(at: openContentEnd - 1) == 0x0A || ns.character(at: openContentEnd - 1) == 0x0D { openContentEnd -= 1 }
+        let codeEnd = max(contentEnd, openContentEnd)
+        return (NSRange(location: start, length: codeEnd - start), openFence,
+                NSRange(location: openEnd, length: max(0, contentEnd - openEnd)), NSRange(location: codeEnd, length: 0), language)
     }
 
     // MARK: - Inlines (composing)
@@ -1219,7 +1337,7 @@ enum MarkdownASTStyler {
                 for item in items { shrinkInlineMarkers(item.inlines, ctx: ctx, into: &attrs) }
             case .ext(let node):
                 shrinkInlineMarkers(node.inlines, ctx: ctx, into: &attrs)
-            case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontMatter:
+            case .codeBlock, .listCodeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontMatter:
                 break
             }
         }

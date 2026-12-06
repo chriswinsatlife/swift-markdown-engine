@@ -94,7 +94,7 @@ public enum MarkdownHTMLRenderer {
         case .list(_, let items):
             return renderList(items: items, ns: ns, env: env)
 
-        case .codeBlock(let range):
+        case .codeBlock(let range), .listCodeBlock(let range):
             return renderCodeBlock(range: range, ns: ns)
 
         case .blockLatex(let range):
@@ -235,9 +235,21 @@ public enum MarkdownHTMLRenderer {
         var lines = raw.components(separatedBy: "\n")
         if lines.last == "" { lines.removeLast() }   // drop trailing-newline artifact
 
-        let language = fenceLanguage(lines.first ?? "")
+        let opening = lines.first ?? ""
+        let indent = opening.prefix { $0 == " " || $0 == "\t" }.count
+        let fenceCharacter = opening.dropFirst(indent).first ?? "`"
+        let language = fenceLanguage(String(opening.dropFirst(indent)), fenceCharacter: fenceCharacter)
         var body = Array(lines.dropFirst())
-        if let last = body.last, isFenceLine(last) { body.removeLast() }
+        if body.count > 0, let last = body.last, isFenceLine(last, fenceCharacter: fenceCharacter) { body.removeLast() }
+        body = body.map { line in
+            var removed = 0
+            var rest = Substring(line)
+            while removed < indent, let first = rest.first, first == " " || first == "\t" {
+                rest = rest.dropFirst()
+                removed += 1
+            }
+            return String(rest)
+        }
 
         let escaped = escape(body.joined(separator: "\n"))
         if let language, !language.isEmpty {
@@ -246,15 +258,14 @@ public enum MarkdownHTMLRenderer {
         return "<pre><code>\(escaped)</code></pre>"
     }
 
-    /// The parser only produces column-0 backtick fences (BlockParser.isFence),
-    /// so match that contract when stripping the closing fence line.
-    private static func isFenceLine(_ line: String) -> Bool {
-        line.hasPrefix("```")
+    private static func isFenceLine(_ line: String, fenceCharacter: Character) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed.count >= 3 && trimmed.allSatisfy { $0 == fenceCharacter }
     }
 
     /// Language info-string from an opening fence line (chars after the backticks).
-    private static func fenceLanguage(_ line: String) -> String? {
-        let lang = line.drop { $0 == "`" }.trimmingCharacters(in: .whitespaces)
+    private static func fenceLanguage(_ line: String, fenceCharacter: Character) -> String? {
+        let lang = line.drop { $0 == fenceCharacter }.trimmingCharacters(in: .whitespaces)
         return lang.isEmpty ? nil : lang
     }
 

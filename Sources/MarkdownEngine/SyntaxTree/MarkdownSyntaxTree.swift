@@ -84,6 +84,7 @@ public struct MarkdownSyntaxNode: Equatable, Sendable {
 public struct MarkdownSyntaxTree: Sendable {
     public let nodes: [MarkdownSyntaxNode]
     public let length: Int
+    var listFencedCodeRanges: [NSRange] = []
 
     public var root: MarkdownSyntaxNode { nodes[0] }
 
@@ -132,15 +133,25 @@ public struct MarkdownSyntaxTree: Sendable {
         var nodes = [MarkdownSyntaxNode(kind: .document, range: NSRange(location: 0, length: length), parent: -1, children: [])]
         var stack = [0]
         var skippedDepth = 0
+        var skippedBlockQuoteDepth = 0
+        var skippedTags: [UInt32] = []
+        var listFencedCodeRanges: [NSRange] = []
         var index = 0
         while index < records.count {
             let record = records[index]
             index += 1
             if skippedDepth > 0 || (stack.count > maximumDepth && record.record_type != 2) {
                 if record.record_type == 1 {
+                    if record.tag == 4, record.first_value != 0, skippedBlockQuoteDepth == 0,
+                       case .list = nodes[stack[stack.count - 1]].kind {
+                        listFencedCodeRanges.append(utf16Range(record))
+                    }
+                    if record.tag == 3 { skippedBlockQuoteDepth += 1 }
+                    skippedTags.append(record.tag)
                     skippedDepth += 1
                     while index < records.count, records[index].record_type == 14 || records[index].record_type == 15 { index += 1 }
                 } else if record.record_type == 2 {
+                    if skippedTags.popLast() == 3 { skippedBlockQuoteDepth -= 1 }
                     skippedDepth -= 1
                 }
                 continue
@@ -192,7 +203,9 @@ public struct MarkdownSyntaxTree: Sendable {
             default: break
             }
         }
-        return MarkdownSyntaxTree(nodes: nodes, length: length)
+        var tree = MarkdownSyntaxTree(nodes: nodes, length: length)
+        tree.listFencedCodeRanges = listFencedCodeRanges
+        return tree
     }
 
     private static func itemRangeStartingAtMarker(_ range: NSRange, units: UnsafeBufferPointer<UInt16>) -> NSRange {

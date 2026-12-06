@@ -207,6 +207,8 @@ enum ListGeometry {
                 }
             case .blank:
                 break
+            case .listCodeBlock(let range):
+                if contiguousEnd != nil { contiguousEnd = NSMaxRange(range) }
             case .paragraph(_, let inlines) where inlines.isEmpty:
                 break
             default:

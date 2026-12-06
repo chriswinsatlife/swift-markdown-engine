@@ -22,7 +22,7 @@ struct BacktickCensusTests {
         ]
         for sample in samples {
             let expected = sample.components(separatedBy: "```").count - 1
-            #expect(MarkdownDetection.tripleBacktickCount(in: sample as NSString) == expected,
+            #expect(MarkdownDetection.fenceRunCount(in: sample as NSString) == expected,
                     "mismatch for \(sample.debugDescription)")
         }
     }

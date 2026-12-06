@@ -135,12 +135,12 @@ struct ParseIncrementalEquivalenceTests {
         ]
         for c in cases {
             let beforeNS = c.before as NSString
-            let oldWindow = MarkdownDetection.backtickWindowCount(in: beforeNS, around: c.edit)
+            let oldWindow = MarkdownDetection.fenceRunWindowCount(in: beforeNS, around: c.edit)
             let after = beforeNS.replacingCharacters(in: c.edit, with: c.insert) as NSString
             let newRange = NSRange(location: c.edit.location, length: (c.insert as NSString).length)
-            let newWindow = MarkdownDetection.backtickWindowCount(in: after, around: newRange)
-            let composed = MarkdownDetection.tripleBacktickCount(in: beforeNS) - oldWindow + newWindow
-            #expect(composed == MarkdownDetection.tripleBacktickCount(in: after),
+            let newWindow = MarkdownDetection.fenceRunWindowCount(in: after, around: newRange)
+            let composed = MarkdownDetection.fenceRunCount(in: beforeNS) - oldWindow + newWindow
+            #expect(composed == MarkdownDetection.fenceRunCount(in: after),
                     "census composition failed for \(c.before.debugDescription) + \(c.insert.debugDescription)")
         }
     }
@@ -156,14 +156,14 @@ struct ParseIncrementalEquivalenceTests {
             let insert = rng.int(4) == 0 ? "" : rng.pick(alphabet)
             let editOld = NSRange(location: loc, length: removeLen)
 
-            let oldWindow = MarkdownDetection.backtickWindowCount(in: ns, around: editOld)
+            let oldWindow = MarkdownDetection.fenceRunWindowCount(in: ns, around: editOld)
             let after = ns.replacingCharacters(in: editOld, with: insert) as NSString
             let editNew = NSRange(location: loc, length: (insert as NSString).length)
-            let newWindow = MarkdownDetection.backtickWindowCount(in: after, around: editNew)
+            let newWindow = MarkdownDetection.fenceRunWindowCount(in: after, around: editNew)
 
-            let composed = MarkdownDetection.tripleBacktickCount(in: ns) - oldWindow + newWindow
-            #expect(composed == MarkdownDetection.tripleBacktickCount(in: after), "step \(step)")
-            if composed != MarkdownDetection.tripleBacktickCount(in: after) { return }
+            let composed = MarkdownDetection.fenceRunCount(in: ns) - oldWindow + newWindow
+            #expect(composed == MarkdownDetection.fenceRunCount(in: after), "step \(step)")
+            if composed != MarkdownDetection.fenceRunCount(in: after) { return }
             text = after as String
         }
     }

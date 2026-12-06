@@ -35,8 +35,17 @@ enum QuoteListGeometry {
         private var paragraphOpen = false
         private var emptyItemOpen = false
         private var fence: Fence?
+        private(set) var lineIsCode = false
+        private(set) var lineIsFence = false
+        private(set) var codeContainerColumn = 0
 
         var isInsideFence: Bool { fence != nil }
+
+        private mutating func markCode(containerColumn: Int, fence isFence: Bool) {
+            lineIsCode = true
+            lineIsFence = isFence
+            codeContainerColumn = containerColumn
+        }
 
         var signature: String {
             var value = "\(level)|\(previousBlank ? 1 : 0)\(paragraphOpen ? 1 : 0)\(emptyItemOpen ? 1 : 0)|" + contentColumns.map(String.init).joined(separator: ",")
@@ -56,8 +65,12 @@ enum QuoteListGeometry {
         }
 
         mutating func advance(_ quote: Line, in ns: NSString) -> Step {
+            lineIsCode = false
+            lineIsFence = false
+            codeContainerColumn = 0
             if let open = fence, quote.level > open.level {
                 closeLine(blank: false, paragraph: false)
+                markCode(containerColumn: 0, fence: false)
                 return ownedStep(open.owners, whitespace: NSRange(location: quote.contentRange.location, length: 0))
             }
             if quote.level != level {
@@ -79,15 +92,19 @@ enum QuoteListGeometry {
             if let open = fence {
                 if index == end {
                     closeLine(blank: true, paragraph: false)
+                    markCode(containerColumn: open.containerColumn, fence: false)
                     return .blank
                 }
                 if open.owners == 0 || column >= open.containerColumn {
                     closeLine(blank: false, paragraph: false)
+                    var closes = false
                     if column - open.containerColumn < 4,
                        let closing = Self.fenceRun(at: index, end: end, in: ns),
                        closing.bare, closing.marker == open.marker, closing.length >= open.length {
                         fence = nil
+                        closes = true
                     }
+                    markCode(containerColumn: open.containerColumn, fence: closes)
                     return ownedStep(open.owners, whitespace: whitespace)
                 }
                 fence = nil
@@ -109,6 +126,7 @@ enum QuoteListGeometry {
                 fence = Fence(level: level, marker: opening.marker, length: opening.length,
                               containerColumn: containerColumn, owners: contentColumns.count)
                 closeLine(blank: false, paragraph: false)
+                markCode(containerColumn: containerColumn, fence: true)
                 return ownedStep(contentColumns.count, whitespace: whitespace)
             }
             if blockStart, isThematicBreak(from: index, to: end, in: ns) {
@@ -279,6 +297,14 @@ enum QuoteListGeometry {
             }
             let insideFenceBefore = tracker.isInsideFence
             let step = tracker.advance(quote, in: ns)
+            if tracker.lineIsCode {
+                if segmentStart < lineRange.location {
+                    segments.append(NSRange(location: segmentStart, length: lineRange.location - segmentStart))
+                }
+                segmentStart = cursor
+                previousBlank = false
+                continue
+            }
             var blank = false
             var startsTopLevel = false
             switch step {
@@ -293,7 +319,9 @@ enum QuoteListGeometry {
             }
             previousBlank = blank
         }
-        segments.append(NSRange(location: segmentStart, length: blockEnd - segmentStart))
+        if segmentStart < blockEnd {
+            segments.append(NSRange(location: segmentStart, length: blockEnd - segmentStart))
+        }
         guard let scopedRanges else { return segments }
         return segments.filter { segment in scopedRanges.contains { NSIntersectionRange($0, segment).length > 0 } }
     }

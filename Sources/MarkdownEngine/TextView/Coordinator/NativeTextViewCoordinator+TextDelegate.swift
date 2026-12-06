@@ -229,12 +229,12 @@ extension NativeTextViewCoordinator {
             nextParagraph
         ] + editedParagraphs + [ListGeometry.precedingContentLine(beforeEditedRange: safeEditedRange, in: fullText)].compactMap { $0 }
 
-        let backtickCount = PerfTrace.measure("backtick") {
-            incrementalBacktickCensus(fullText: fullText, editedRange: editedRange,
+        let fenceRunCount = PerfTrace.measure("backtick") {
+            incrementalFenceRunCensus(fullText: fullText, editedRange: editedRange,
                                       lengthDelta: lengthDelta, trusted: singleTrackedEdit)
         }
-        let codeBlockStructureChanged = backtickCount != previousBacktickCount
-        previousBacktickCount = backtickCount
+        let codeBlockStructureChanged = fenceRunCount != previousFenceRunCount
+        previousFenceRunCount = fenceRunCount
 
         let parsed = PerfTrace.measure("parse") {
             parsedDocument(for: docString, edit: singleTrackedEdit
@@ -363,7 +363,7 @@ extension NativeTextViewCoordinator {
                         guard hasOrderedItem(next.range) else { break walk }   // a bullet block ends the run
                         runEnd = NSMaxRange(next.range)
                         j += 1
-                    case .blank: j += 1
+                    case .blank, .listFencedCode: j += 1
                     default:     break walk
                     }
                 }
@@ -813,31 +813,31 @@ extension NativeTextViewCoordinator {
 
     /// Backtick census in O(edit window): the greedy ``` count equals
     /// Σ floor(runLen/3) over maximal backtick runs, so an edit only changes
-    /// the contribution of runs it touches. `previousBacktickCount` minus the
+    /// the contribution of runs it touches. `previousFenceRunCount` minus the
     /// pre-edit window count (captured in shouldChangeTextIn) plus the
     /// post-edit window count is exact. Any doubt → full scan.
-    private func incrementalBacktickCensus(fullText: NSString, editedRange: NSRange,
+    private func incrementalFenceRunCensus(fullText: NSString, editedRange: NSRange,
                                            lengthDelta: Int, trusted: Bool) -> Int {
-        defer { pendingBacktickWindow = nil }
-        guard trusted, !backtickCensusNeedsRescan,
-              let base = pendingBacktickWindow,
+        defer { pendingFenceRunWindow = nil }
+        guard trusted, !fenceRunCensusNeedsRescan,
+              let base = pendingFenceRunWindow,
               lengthDelta != Int.min,
               base.location == editedRange.location,
               editedRange.length - lengthDelta == base.oldLength,
               editedRange.location >= 0,
               NSMaxRange(editedRange) <= fullText.length
         else {
-            backtickCensusNeedsRescan = false
-            return MarkdownDetection.tripleBacktickCount(in: fullText)
+            fenceRunCensusNeedsRescan = false
+            return MarkdownDetection.fenceRunCount(in: fullText)
         }
-        let newWindow = MarkdownDetection.backtickWindowCount(in: fullText, around: editedRange)
-        let count = previousBacktickCount - base.oldCount + newWindow
+        let newWindow = MarkdownDetection.fenceRunWindowCount(in: fullText, around: editedRange)
+        let count = previousFenceRunCount - base.oldCount + newWindow
 #if DEBUG
         // Opt-in (MD_PERF_VERIFY=1): the full scan is the O(doc) cost this
         // census exists to avoid — as a default-on sample it skews the numbers.
-        backtickVerifyCounter &+= 1
-        if PerfTrace.verifyEnabled, backtickVerifyCounter % 64 == 0 {
-            assert(count == MarkdownDetection.tripleBacktickCount(in: fullText),
+        fenceRunVerifyCounter &+= 1
+        if PerfTrace.verifyEnabled, fenceRunVerifyCounter % 64 == 0 {
+            assert(count == MarkdownDetection.fenceRunCount(in: fullText),
                    "incremental backtick census diverged from the full scan")
         }
 #endif
@@ -892,8 +892,8 @@ extension NativeTextViewCoordinator {
         pendingEditCount += 1
         // Pre-edit backtick window baseline for the incremental census.
         if affectedCharRange.location >= 0, NSMaxRange(affectedCharRange) <= preNS.length {
-            pendingBacktickWindow = (affectedCharRange.location, affectedCharRange.length,
-                MarkdownDetection.backtickWindowCount(in: preNS, around: affectedCharRange))
+            pendingFenceRunWindow = (affectedCharRange.location, affectedCharRange.length,
+                MarkdownDetection.fenceRunWindowCount(in: preNS, around: affectedCharRange))
             pendingExtFenceTouched = editWindowTouchesExtensionFence(in: preNS, around: affectedCharRange)
             // A programmatic sub-edit (e.g. list continuation) only OR-adds to
             // this signal, so it cannot clear the user keystroke's structural
@@ -915,7 +915,7 @@ extension NativeTextViewCoordinator {
                 || changesListPrefix
             pendingListStructureEdit = isProgrammaticEdit ? (pendingListStructureEdit || structural) : structural
         } else {
-            pendingBacktickWindow = nil
+            pendingFenceRunWindow = nil
             pendingExtFenceTouched = false
             pendingListStructureEdit = true
         }

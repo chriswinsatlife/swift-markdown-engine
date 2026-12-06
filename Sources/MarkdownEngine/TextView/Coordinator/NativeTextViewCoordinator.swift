@@ -194,12 +194,12 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     var activeTokenIndices: Set<Int> = []
     var previousActiveTokenIndices: Set<Int> = []
     var wikiLinkMetadata: [WikiLinkService.RangeKey: WikiLinkService.LinkMetadata] = [:]
-    var previousBacktickCount: Int = 0
+    var previousFenceRunCount: Int = 0
     var frontMatterRange: NSRange?
     /// Backtick census baseline captured in shouldChangeTextIn: the pre-edit
     /// window count around the proposed edit, so textDidChange can update the
     /// census from the edited window alone instead of rescanning the document.
-    var pendingBacktickWindow: (location: Int, oldLength: Int, oldCount: Int)?
+    var pendingFenceRunWindow: (location: Int, oldLength: Int, oldCount: Int)?
     /// Whether the PRE-edit text around the pending edit touched a registered
     /// extension block fence — captured in shouldChangeTextIn so a DELETED
     /// fence still forces the full restyle in textDidChange.
@@ -210,9 +210,9 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     var pendingListStructureEdit = false
     /// Set when the storage mutated without the census bookkeeping seeing it
     /// (IME composition) — forces the next census back to a full scan.
-    var backtickCensusNeedsRescan = false
+    var fenceRunCensusNeedsRescan = false
     /// DEBUG-only sampling counter for verifying the incremental census.
-    var backtickVerifyCounter: UInt = 0
+    var fenceRunVerifyCounter: UInt = 0
     /// Incremental parse state for this editor (buffer + blocks + tokens
     /// evolve together under the edit descriptor).
     let parseState = DocumentParseState()

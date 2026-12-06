@@ -52,6 +52,7 @@ extension BlockParser {
             nextLine = max(nextLine, endLine)
         }
 
+        var listCodeRanges = tree.listFencedCodeRanges[...]
         for child in tree.root.children {
             var node = tree.nodes[child]
             guard node.range.length > 0 else { continue }
@@ -64,11 +65,29 @@ extension BlockParser {
             appendGap(upTo: first)
             let kind = blockKind(for: node, first: first, last: last, lines: lines, units: units)
             if kind == .list {
+                var codeSpans: [ClosedRange<Int>] = []
+                while let range = listCodeRanges.first, range.location + bodyStart < NSMaxRange(node.range) {
+                    listCodeRanges = listCodeRanges.dropFirst()
+                    guard range.location + bodyStart >= node.range.location,
+                          let codeSpan = listFencedCodeSpan(NSRange(location: range.location + bodyStart, length: range.length),
+                                                            within: first ... last, lines: lines, blankLines: blankLines, units: units),
+                          codeSpan.lowerBound > (codeSpans.last?.upperBound ?? first)
+                    else { continue }
+                    codeSpans.append(codeSpan)
+                }
                 var index = first
+                var nextCode = 0
                 while index <= last {
+                    if nextCode < codeSpans.count, codeSpans[nextCode].lowerBound == index {
+                        blocks.append(Block(kind: .listFencedCode, range: span(index, codeSpans[nextCode].upperBound)))
+                        index = codeSpans[nextCode].upperBound + 1
+                        nextCode += 1
+                        continue
+                    }
+                    let stop = nextCode < codeSpans.count ? codeSpans[nextCode].lowerBound - 1 : last
                     let blank = blankLines[index]
                     var end = index
-                    while end + 1 <= last, blankLines[end + 1] == blank { end += 1 }
+                    while end + 1 <= stop, blankLines[end + 1] == blank { end += 1 }
                     blocks.append(Block(kind: blank ? .blank : .list, range: span(index, end)))
                     index = end + 1
                 }
@@ -79,6 +98,35 @@ extension BlockParser {
         }
         appendGap(upTo: lines.count)
         return blocks
+    }
+
+    private static func listFencedCodeSpan(_ range: NSRange, within listLines: ClosedRange<Int>, lines: [NSRange],
+                                           blankLines: [Bool], units: UnsafeBufferPointer<UInt16>) -> ClosedRange<Int>? {
+        func lineIndex(containing location: Int) -> Int {
+            var low = listLines.lowerBound
+            var high = listLines.upperBound
+            while low < high {
+                let middle = (low + high + 1) / 2
+                if lines[middle].location <= location { low = middle } else { high = middle - 1 }
+            }
+            return low
+        }
+        var first = lineIndex(containing: range.location)
+        var last = lineIndex(containing: max(range.location, NSMaxRange(range) - 1))
+        while last > first, blankLines[last] { last -= 1 }
+        if FencedCodeLines.fenceRun(in: lines[first], units: units) == nil, first > listLines.lowerBound,
+           FencedCodeLines.fenceRun(in: lines[first - 1], units: units) != nil {
+            first -= 1
+        }
+        guard let opening = FencedCodeLines.fenceRun(in: lines[first], units: units) else { return nil }
+        if last == first || !FencedCodeLines.closes(opening, line: lines[last], units: units) {
+            var probe = last + 1
+            while probe <= listLines.upperBound, blankLines[probe] { probe += 1 }
+            if probe <= listLines.upperBound, probe == last + 1, FencedCodeLines.closes(opening, line: lines[probe], units: units) {
+                last = probe
+            }
+        }
+        return first ... last
     }
 
     private static func blockKind(for node: MarkdownSyntaxNode, first: Int, last: Int, lines: [NSRange], units: UnsafeBufferPointer<UInt16>) -> BlockKind {
@@ -104,8 +152,8 @@ extension BlockParser {
         case .blockQuote:
             return .blockquote
         case .codeBlock(let fenced, _):
-            let fence: [UInt16] = [0x60, 0x60, 0x60]
-            guard fenced, last > first, starts(lines[first], with: fence), starts(lines[last], with: fence) else {
+            guard fenced, last > first, let opening = FencedCodeLines.fenceRun(in: lines[first], units: units), opening.column < 4,
+                  FencedCodeLines.closes(opening, line: lines[last], units: units) else {
                 return .paragraph
             }
             return .fencedCode
@@ -122,6 +170,60 @@ extension BlockParser {
         default:
             return .paragraph
         }
+    }
+}
+
+enum FencedCodeLines {
+    struct FenceRun: Equatable {
+        let unit: UInt16
+        let start: Int
+        let length: Int
+        let column: Int
+        let bare: Bool
+    }
+
+    static func fenceRun(in line: NSRange, units: UnsafeBufferPointer<UInt16>) -> FenceRun? {
+        let end = NSMaxRange(line)
+        var index = line.location
+        var column = 0
+        while index < end, units[index] == 0x20 || units[index] == 0x09 {
+            column += units[index] == 0x09 ? 4 - column % 4 : 1
+            index += 1
+        }
+        guard index < end else { return nil }
+        let unit = units[index]
+        guard unit == 0x60 || unit == 0x7E else { return nil }
+        let start = index
+        while index < end, units[index] == unit { index += 1 }
+        guard index - start >= 3 else { return nil }
+        var bare = true
+        for position in index ..< end {
+            let character = units[position]
+            if UTF16Lines.isLineTerminator(character) { break }
+            if character == 0x60, unit == 0x60 { return nil }
+            if character != 0x20, character != 0x09 { bare = false }
+        }
+        return FenceRun(unit: unit, start: start, length: index - start, column: column, bare: bare)
+    }
+
+    static func closes(_ opening: FenceRun, line: NSRange, units: UnsafeBufferPointer<UInt16>) -> Bool {
+        guard let closing = fenceRun(in: line, units: units) else { return false }
+        return closing.bare && closing.unit == opening.unit && closing.length >= opening.length
+    }
+
+    static func fenceRun(in line: NSRange, ns: NSString) -> FenceRun? {
+        let length = min(line.length, 4096)
+        guard length > 0 else { return nil }
+        let storage = UnsafeMutableBufferPointer<UInt16>.allocate(capacity: length)
+        defer { storage.deallocate() }
+        ns.getCharacters(storage.baseAddress!, range: NSRange(location: line.location, length: length))
+        guard let run = fenceRun(in: NSRange(location: 0, length: length), units: UnsafeBufferPointer(storage)) else { return nil }
+        return FenceRun(unit: run.unit, start: run.start + line.location, length: run.length, column: run.column, bare: run.bare)
+    }
+
+    static func closes(_ opening: FenceRun, line: NSRange, ns: NSString) -> Bool {
+        guard let closing = fenceRun(in: line, ns: ns) else { return false }
+        return closing.bare && closing.unit == opening.unit && closing.length >= opening.length
     }
 }
 

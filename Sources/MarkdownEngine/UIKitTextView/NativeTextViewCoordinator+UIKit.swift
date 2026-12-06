@@ -31,14 +31,14 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
     var pendingPreEditActiveTokenIndices: Set<Int>?
     var pendingListStructureEdit = false
     var pendingExtFenceTouched = false
-    var pendingBacktickWindow: (location: Int, oldLength: Int, oldCount: Int)?
+    var pendingFenceRunWindow: (location: Int, oldLength: Int, oldCount: Int)?
     var isRebuildingDocument = false
 
     var lastSyncedText = ""
     var lastComputedStorage = ""
     var wikiLinkMetadata: [WikiLinkService.RangeKey: WikiLinkService.LinkMetadata] = [:]
     var previousDisplayLength = -1
-    var previousBacktickCount = 0
+    var previousFenceRunCount = 0
     var frontMatterRange: NSRange?
 
     let parseState = DocumentParseState()
@@ -153,8 +153,8 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         let nsDisplay = displayText as NSString
         previousDisplayLength = nsDisplay.length
         parseState.invalidate()
-        pendingBacktickWindow = nil
-        previousBacktickCount = MarkdownDetection.tripleBacktickCount(in: nsDisplay)
+        pendingFenceRunWindow = nil
+        previousFenceRunCount = MarkdownDetection.fenceRunCount(in: nsDisplay)
         frontMatterRange = nil
         let fullRange = NSRange(location: 0, length: nsDisplay.length)
         let restoredSelection = selectionToRestore.flatMap { NSMaxRange($0) <= nsDisplay.length ? $0 : nil }
@@ -384,15 +384,15 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         return prefix(in: before) != prefix(in: after as String)
     }
 
-    private func backtickCensus(fullText: NSString, editedRange: NSRange, lengthDelta: Int, trusted: Bool) -> Int {
-        defer { pendingBacktickWindow = nil }
-        guard trusted, let base = pendingBacktickWindow, lengthDelta != Int.min,
+    private func fenceRunCensus(fullText: NSString, editedRange: NSRange, lengthDelta: Int, trusted: Bool) -> Int {
+        defer { pendingFenceRunWindow = nil }
+        guard trusted, let base = pendingFenceRunWindow, lengthDelta != Int.min,
               base.location == editedRange.location,
               editedRange.length - lengthDelta == base.oldLength,
               editedRange.location >= 0, NSMaxRange(editedRange) <= fullText.length else {
-            return MarkdownDetection.tripleBacktickCount(in: fullText)
+            return MarkdownDetection.fenceRunCount(in: fullText)
         }
-        return previousBacktickCount - base.oldCount + MarkdownDetection.backtickWindowCount(in: fullText, around: editedRange)
+        return previousFenceRunCount - base.oldCount + MarkdownDetection.fenceRunWindowCount(in: fullText, around: editedRange)
     }
 
     public func textView(_ textView: UITextView, shouldChangeTextIn affectedCharRange: NSRange, replacementText replacementString: String) -> Bool {
@@ -409,8 +409,8 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         pendingEditedRange = NSRange(location: affectedCharRange.location, length: replacementString.utf16.count)
         pendingEditCount += 1
         if !outOfBounds {
-            pendingBacktickWindow = (affectedCharRange.location, affectedCharRange.length,
-                                     MarkdownDetection.backtickWindowCount(in: preNS, around: affectedCharRange))
+            pendingFenceRunWindow = (affectedCharRange.location, affectedCharRange.length,
+                                     MarkdownDetection.fenceRunWindowCount(in: preNS, around: affectedCharRange))
             pendingExtFenceTouched = editWindowTouchesExtensionFence(in: preNS, around: affectedCharRange)
             let addsBreak = replacementString.utf16.contains { $0 == 0x0A || $0 == 0x0D }
             let removesBreak = affectedCharRange.length > 0
@@ -422,7 +422,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
                 || editChangesListStructure(in: preNS, range: affectedCharRange, replacement: replacementString)
             pendingListStructureEdit = isProgrammaticEdit ? (pendingListStructureEdit || structural) : structural
         } else {
-            pendingBacktickWindow = nil
+            pendingFenceRunWindow = nil
             pendingExtFenceTouched = false
             pendingListStructureEdit = true
         }
@@ -503,10 +503,10 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
             + paragraphRanges(in: fullText, intersecting: safeEditedRange)
             + [ListGeometry.precedingContentLine(beforeEditedRange: safeEditedRange, in: fullText)].compactMap { $0 }
 
-        let backtickCount = backtickCensus(fullText: fullText, editedRange: editedRange,
+        let fenceRunCount = fenceRunCensus(fullText: fullText, editedRange: editedRange,
                                            lengthDelta: lengthDelta, trusted: singleTrackedEdit)
-        let codeBlockStructureChanged = backtickCount != previousBacktickCount
-        previousBacktickCount = backtickCount
+        let codeBlockStructureChanged = fenceRunCount != previousFenceRunCount
+        previousFenceRunCount = fenceRunCount
 
         let parsed = parsedDocument(for: docString, edit: singleTrackedEdit
             ? ParseEditDescriptor(editedRange: editedRange, delta: lengthDelta) : nil)
@@ -569,7 +569,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
                         guard hasOrderedItem(next.range) else { break walk }
                         runEnd = NSMaxRange(next.range)
                         index += 1
-                    case .blank: index += 1
+                    case .blank, .listFencedCode: index += 1
                     default: break walk
                     }
                 }
