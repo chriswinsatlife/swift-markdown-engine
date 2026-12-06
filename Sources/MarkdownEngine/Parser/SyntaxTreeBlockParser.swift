@@ -59,7 +59,7 @@ extension BlockParser {
             node.range.location += bodyStart
             var first = lineIndex(containing: node.range.location)
             var last = lineIndex(containing: max(node.range.location, NSMaxRange(node.range) - 1))
-            while last > first, blankLines[last] { last -= 1 }
+            while last > first, blankLines[last] || endsInIndentation(of: lines[last], at: NSMaxRange(node.range), units: units) { last -= 1 }
             if first < nextLine { first = nextLine }
             guard first <= last else { continue }
             appendGap(upTo: first)
@@ -98,6 +98,16 @@ extension BlockParser {
         }
         appendGap(upTo: lines.count)
         return blocks
+    }
+
+    private static func endsInIndentation(of line: NSRange, at end: Int, units: UnsafeBufferPointer<UInt16>) -> Bool {
+        var index = line.location
+        let stop = min(end, NSMaxRange(line))
+        while index < stop {
+            guard units[index] == 0x20 || units[index] == 0x09 else { return false }
+            index += 1
+        }
+        return true
     }
 
     private static func listFencedCodeSpan(_ range: NSRange, within listLines: ClosedRange<Int>, lines: [NSRange],
