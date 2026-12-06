@@ -149,9 +149,11 @@ struct TextStylingService {
         let changedParagraphs = paragraphs.count < maximumParagraphsCompared
             ? paragraphs.filter { paragraphAttributesChange($0, styledRanges: styledRanges, baseAttributes: baseAttributes, storage: storage) }
             : paragraphs
-        let unchangedParagraphs = changedParagraphs.count == paragraphs.count ? [] : paragraphs.filter { !changedParagraphs.contains($0) }
-        let appliedSpellingRanges = unchangedParagraphs.isEmpty ? spellingDisabledRanges : spellingDisabledRanges.filter { range in
-            !unchangedParagraphs.contains { range.location >= $0.location && NSMaxRange(range) <= NSMaxRange($0) }
+        let appliedSpellingRanges = spellingDisabledRanges.flatMap { range in
+            changedParagraphs.compactMap { paragraph -> NSRange? in
+                let clipped = NSIntersectionRange(range, paragraph)
+                return clipped.length > 0 ? clipped : nil
+            }
         }
 
         let groups = editingGroups(changedParagraphs)
