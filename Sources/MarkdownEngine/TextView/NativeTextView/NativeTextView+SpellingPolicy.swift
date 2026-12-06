@@ -13,6 +13,16 @@
 import AppKit
 
 extension NativeTextView {
+    private static var sharedSpellCheckerPreparationScheduled = false
+
+    static func prepareSharedSpellCheckerAfterCurrentEvent() {
+        guard !sharedSpellCheckerPreparationScheduled else { return }
+        sharedSpellCheckerPreparationScheduled = true
+        DispatchQueue.main.async {
+            _ = NSSpellChecker.shared
+        }
+    }
+
     override func setSpellingState(_ value: Int, range charRange: NSRange) {
         // Spell-checker callback — fires from AppKit, potentially several
         // times per keystroke, and does full-document contains() scans below;

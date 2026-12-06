@@ -337,6 +337,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = configuration.spellChecking.automaticQuoteSubstitution
         textView.isAutomaticDataDetectionEnabled = true
         textView.isAutomaticDashSubstitutionEnabled = false
+        NativeTextView.prepareSharedSpellCheckerAfterCurrentEvent()
         textView.onPasteImage = onPasteImage
         textView.fileDrop = fileDrop
         if #available(macOS 15.1, *) {
