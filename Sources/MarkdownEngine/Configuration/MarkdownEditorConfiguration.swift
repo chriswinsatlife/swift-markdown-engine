@@ -331,6 +331,7 @@ public struct ListStyle: Sendable {
     public var nestingIndentInEms: CGFloat
     public var bulletScale: CGFloat
     public var bulletFontName: String
+    public var itemSpacingInEms: CGFloat
 
     public init(
         helpersEnabled: Bool = true,
@@ -341,7 +342,8 @@ public struct ListStyle: Sendable {
         markerColumnWidthInEms: CGFloat = 1.5,
         nestingIndentInEms: CGFloat = 1.625,
         bulletScale: CGFloat = 1.5,
-        bulletFontName: String = "ArialMT"
+        bulletFontName: String = "ArialMT",
+        itemSpacingInEms: CGFloat = 0.25
     ) {
         self.helpersEnabled = helpersEnabled
         self.autoClosePairsEnabled = autoClosePairsEnabled
@@ -352,6 +354,7 @@ public struct ListStyle: Sendable {
         self.nestingIndentInEms = nestingIndentInEms
         self.bulletScale = bulletScale
         self.bulletFontName = bulletFontName
+        self.itemSpacingInEms = itemSpacingInEms
     }
 
     public static let `default` = ListStyle()
@@ -483,25 +486,19 @@ extension ThematicBreakStyle {
 public struct HeadingStyle: Sendable {
     /// Font-size multiplier per heading level (1...6).
     public var fontMultipliers: [CGFloat]
-    /// Top spacing in `em` units per heading level (1...6).
-    public var topSpacingEm: [CGFloat]
+    public var spacingAboveInBodyEms: CGFloat
 
     public init(
         fontMultipliers: [CGFloat] = [2.0, 1.5, 1.17, 1.0, 0.83, 0.67],
-        topSpacingEm: [CGFloat] = [0.35, 0.30, 0.25, 0.20, 0.15, 0.10]
+        spacingAboveInBodyEms: CGFloat = 1.5
     ) {
         self.fontMultipliers = fontMultipliers
-        self.topSpacingEm = topSpacingEm
+        self.spacingAboveInBodyEms = spacingAboveInBodyEms
     }
 
     public func fontMultiplier(for level: Int) -> CGFloat {
         let index = max(1, min(level, fontMultipliers.count)) - 1
         return fontMultipliers[index]
-    }
-
-    public func topSpacingEm(for level: Int) -> CGFloat {
-        let index = max(1, min(level, topSpacingEm.count)) - 1
-        return topSpacingEm[index]
     }
 
     public static let `default` = HeadingStyle()

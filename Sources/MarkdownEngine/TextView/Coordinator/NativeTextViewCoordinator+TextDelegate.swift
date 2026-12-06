@@ -227,7 +227,7 @@ extension NativeTextViewCoordinator {
             previousParagraph,
             paragraphRange,
             nextParagraph
-        ] + editedParagraphs
+        ] + editedParagraphs + [ListGeometry.precedingContentLine(beforeEditedRange: safeEditedRange, in: fullText)].compactMap { $0 }
 
         let backtickCount = PerfTrace.measure("backtick") {
             incrementalBacktickCensus(fullText: fullText, editedRange: editedRange,

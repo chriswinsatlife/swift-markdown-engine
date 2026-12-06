@@ -217,6 +217,20 @@ enum ListGeometry {
         return result
     }
 
+    static func precedingContentLine(beforeEditedRange editedRange: NSRange, in ns: NSString) -> NSRange? {
+        guard ns.length > 0 else { return nil }
+        var cursor = ns.lineRange(for: NSRange(location: min(editedRange.location, ns.length - 1), length: 0)).location
+        var linesRead = 0
+        let nonWhitespace = CharacterSet.whitespacesAndNewlines.inverted
+        while cursor > 0, linesRead < 64 {
+            let line = ns.lineRange(for: NSRange(location: cursor - 1, length: 0))
+            if ns.rangeOfCharacter(from: nonWhitespace, options: [], range: line).location != NSNotFound { return line }
+            cursor = line.location
+            linesRead += 1
+        }
+        return nil
+    }
+
     static func depthScope(ofEditedRange editedRange: NSRange, in ns: NSString, storage: NSAttributedString?) -> NSRange? {
         let length = ns.length
         guard length > 0 else { return nil }

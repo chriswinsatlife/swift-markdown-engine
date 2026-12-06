@@ -501,6 +501,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         let safeEditedRange = editedRange.location == NSNotFound ? safeSelRange : editedRange
         var candidates: [NSRange] = [previousParagraph, paragraphRange, nextParagraph]
             + paragraphRanges(in: fullText, intersecting: safeEditedRange)
+            + [ListGeometry.precedingContentLine(beforeEditedRange: safeEditedRange, in: fullText)].compactMap { $0 }
 
         let backtickCount = backtickCensus(fullText: fullText, editedRange: editedRange,
                                            lengthDelta: lengthDelta, trusted: singleTrackedEdit)

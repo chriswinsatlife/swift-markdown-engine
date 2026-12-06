@@ -380,9 +380,9 @@ enum MarkdownASTStyler {
 
     /// AST list-item decoration: indent paragraph, `•` bullet, checkbox + strikethrough, all caret-aware.
     @discardableResult
-    private static func styleListItem(_ item: ListItem, displayNumber: Int?, ctx: Ctx, into attrs: inout [StyledRange]) -> CGFloat? {
+    private static func styleListItem(_ item: ListItem, displayNumber: Int?, paragraphSpacing: CGFloat, ctx: Ctx, into attrs: inout [StyledRange]) -> CGFloat? {
         if let owner = item.continuationOf {
-            styleListContinuation(item, owner: owner, ctx: ctx, into: &attrs)
+            styleListContinuation(item, owner: owner, paragraphSpacing: paragraphSpacing, ctx: ctx, into: &attrs)
             return nil
         }
         // `helpersEnabled` switches EDITING conveniences (auto-continue,
@@ -470,7 +470,7 @@ enum MarkdownASTStyler {
                               + TaskCheckboxGeometry.gap - markerWidth)
             ps.minimumLineHeight = ctx.baseLineHeight + ctx.config.paragraph.lineHeightExtraSpacing
             ps.lineSpacing = 0
-            ps.paragraphSpacing = ctx.baseParagraphSpacing
+            ps.paragraphSpacing = paragraphSpacing
             ps.paragraphSpacingBefore = 0
             ps.lineBreakMode = .byWordWrapping
             ps.tabStops = (1...24).map {
@@ -489,7 +489,7 @@ enum MarkdownASTStyler {
         ps.minimumLineHeight = lineHeight
         ps.maximumLineHeight = lineHeight
         ps.lineSpacing = 0
-        ps.paragraphSpacing = ctx.baseParagraphSpacing
+        ps.paragraphSpacing = paragraphSpacing
         ps.paragraphSpacingBefore = 0
         ps.defaultTabInterval = ctx.config.lists.indentPerLevel
         let depth = ctx.listDepths[item.marker.location] ?? ListGeometry.depth(ofItemLineAt: item.range.location, in: ctx.ns)
@@ -565,12 +565,12 @@ enum MarkdownASTStyler {
         return ps.headIndent
     }
 
-    private static func styleListContinuation(_ item: ListItem, owner: NSRange, ctx: Ctx, into attrs: inout [StyledRange]) {
+    private static func styleListContinuation(_ item: ListItem, owner: NSRange, paragraphSpacing: CGFloat, ctx: Ctx, into attrs: inout [StyledRange]) {
         guard ctx.config.lists.helpersEnabled else { return }
         let ownerItem = DocumentAST.listItemHeader(owner, ctx.ns)
         var scratch: [StyledRange] = []
         guard let contentIndent = styleListItem(ownerItem, displayNumber: ctx.orderedDisplayNumbers[ownerItem.marker.location],
-                                                ctx: ctx, into: &scratch) else { return }
+                                                paragraphSpacing: paragraphSpacing, ctx: ctx, into: &scratch) else { return }
         var line = item.range
         while line.length > 0 {
             let last = ctx.ns.character(at: NSMaxRange(line) - 1)
@@ -583,7 +583,7 @@ enum MarkdownASTStyler {
         ps.minimumLineHeight = lineHeight
         ps.maximumLineHeight = lineHeight
         ps.lineSpacing = 0
-        ps.paragraphSpacing = ctx.baseParagraphSpacing
+        ps.paragraphSpacing = paragraphSpacing
         ps.paragraphSpacingBefore = 0
         ps.defaultTabInterval = ctx.config.lists.indentPerLevel
         if leading.contains("\t") {
@@ -809,9 +809,11 @@ enum MarkdownASTStyler {
             let headingPara = NSMutableParagraphStyle()
             headingPara.minimumLineHeight = lineHeight
             headingPara.maximumLineHeight = lineHeight
-            headingPara.paragraphSpacingBefore = headingFont.pointSize * ctx.config.headings.topSpacingEm(for: level)
+            let headingParagraph = ctx.ns.paragraphRange(for: range)
+            headingPara.paragraphSpacingBefore = headingParagraph.location == 0 ? 0
+                : max(0, ctx.baseFont.pointSize * ctx.config.headings.spacingAboveInBodyEms - ctx.baseParagraphSpacing)
             headingPara.paragraphSpacing = ctx.baseParagraphSpacing
-            attrs.append((ctx.ns.paragraphRange(for: range), [.paragraphStyle: headingPara]))
+            attrs.append((headingParagraph, [.paragraphStyle: headingPara]))
             attrs.append((range, [.font: headingFont]))
             for marker in markers {
                 attrs.append((marker, [.foregroundColor: ctx.theme.headingMarker]))
@@ -822,9 +824,16 @@ enum MarkdownASTStyler {
             styleBlockquote(range: range, ctx: ctx, into: &attrs)
             styleInlines(inlines, font: font, ctx: ctx, into: &attrs)
 
-        case .list(_, let items):
+        case .list(let listRange, let items):
+            let itemSpacing = ctx.baseFont.pointSize * ctx.config.lists.itemSpacingInEms
             for item in items {
+                let lineEnd = NSMaxRange(item.range)
+                let listEnd = NSMaxRange(listRange)
+                let endsList = lineEnd >= listEnd || ctx.ns.rangeOfCharacter(
+                    from: CharacterSet.whitespacesAndNewlines.inverted, options: [],
+                    range: NSRange(location: lineEnd, length: listEnd - lineEnd)).location == NSNotFound
                 styleListItem(item, displayNumber: ctx.orderedDisplayNumbers[item.marker.location],
+                              paragraphSpacing: endsList ? ctx.baseParagraphSpacing : itemSpacing,
                               ctx: ctx, into: &attrs)
                 styleInlines(item.inlines, font: font, ctx: ctx, into: &attrs)
             }
