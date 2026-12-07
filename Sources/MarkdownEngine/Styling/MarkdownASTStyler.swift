@@ -277,6 +277,9 @@ enum MarkdownASTStyler {
                 continue
             }
             if let itemStarts, !itemStarts.startsItem(lineRange) {
+                let text = line as String
+                let indented = text.first == " " || text.first == "\t"
+                guard BlockParser.isListContinuation(text) || (indented && BlockParser.isListItem(text)) else { break }
                 scan = lineRange.location
                 continue
             }
