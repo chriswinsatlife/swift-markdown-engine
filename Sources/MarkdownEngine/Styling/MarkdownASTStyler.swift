@@ -1109,7 +1109,7 @@ enum MarkdownASTStyler {
             if markerEnd > textStart { marker = NSRange(location: textStart, length: markerEnd - textStart) }
         case .setextText:
             attrs.append((NSRange(location: textStart, length: end - textStart), [.font: headingFont]))
-        case .continuation:
+        case .continuation, .htmlStart, .html:
             break
         }
         guard let marker else { return }
