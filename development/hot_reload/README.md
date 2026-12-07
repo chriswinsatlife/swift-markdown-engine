@@ -1,7 +1,7 @@
 ---
-review_status: pending
+review_status: implementation evidence inspected; independent review pending
 approval_status: unapproved
-runtime_verification: pending
+runtime_verification: verified on macOS 26.6.2
 ---
 
 # macOS Hot Reload
@@ -12,6 +12,8 @@ Run the development commands on the assigned macOS execution host from the repos
 scripts/macos_hot_reload.sh build
 scripts/macos_hot_reload.sh launch
 ```
+
+Install Bun and ripgrep on the execution host before running the launch and wait commands.
 
 The build command creates a separate InjectionLite dynamic library and an ad hoc signed Debug app under `.local/macos_hot_reload`. The command confines interposition, per-file compiler logging, disabled compilation caching, disabled sandboxing, and disabled hardened runtime to that development build. Standard build commands retain their existing settings. The app target has no InjectionLite dependency.
 
@@ -35,7 +37,16 @@ Use hot reload for method bodies, layout, styling, and logic executed on the nex
 
 ## Runtime Verification
 
-Native compilation and injection have not been exercised for this integration. On the assigned execution host, build and launch, record the process identifier from the `started` event, make a visible method-body edit, require a `reloaded` event, and inspect the changed interface. Confirm the process identifier remains unchanged. Introduce a temporary compilation error, require waiter exit one, restore the source, and reload again. Preserve console logs, event logs, and before-and-after captures.
+The Demo was exercised on a dedicated NoMac Mac running macOS 26.6.2, Xcode 27.2, and Swift 6.4.2. The development build, watcher startup, visible SwiftUI refresh, compilation-failure reporting, and source restoration completed in the running app.
+
+- A temporary ContentView toolbar-icon edit reloaded 1.081 seconds after the source write. The compilation callback reported 525 ms, and the reload event reported 731 ms.
+- A deliberate undefined symbol produced waiter exit one with the ContentView source location. The app remained running.
+- Restoring ContentView reloaded 1.205 seconds after the write, with a 642 ms reload event.
+- A temporary NativeTextViewWrapper method-body edit reloaded 1.128 seconds after the write. The app console recorded execution of the changed method. Restoring the engine source reloaded in 0.689 seconds.
+- The process identifier remained unchanged across every reload and the compilation failure. The edited document remained visible, and Undo restored the preceding document after the reloads.
+- Both temporary source edits were restored and compared with their original files before shutdown. Console logs, compilation events, waiter output, source hashes, and interface captures were retrieved before the Mac stopped.
+
+The development library constructor removes `DYLD_INSERT_LIBRARIES` from the process environment after loading. Compiler-command discovery then launches child processes without injecting the app's development library. The initial run demonstrated that inherited injection made an arm64e child process reject the arm64 library and prevented compiler-command discovery.
 
 ## MarkdownEngine Demo Refresh
 
