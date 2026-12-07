@@ -23,6 +23,7 @@ struct ListItem: Equatable {
     let contentRange: NSRange   // text after the marker (and checkbox)
     let inlines: [InlineNode]
     var continuationOf: NSRange? = nil
+    var htmlStart: Int? = nil
 
     var isContinuation: Bool { continuationOf != nil }
 }
@@ -46,6 +47,7 @@ indirect enum BlockNode: Equatable {
     case list(range: NSRange, items: [ListItem])
     case codeBlock(range: NSRange)
     case listCodeBlock(range: NSRange)
+    case htmlBlock(range: NSRange)
     case blockLatex(range: NSRange)
     case table(range: NSRange)
     case thematicBreak(range: NSRange)
@@ -56,7 +58,7 @@ indirect enum BlockNode: Equatable {
     var range: NSRange {
         switch self {
         case .paragraph(let r, _), .heading(_, let r, _, _), .blockquote(let r, _),
-             .list(let r, _), .codeBlock(let r), .listCodeBlock(let r), .blockLatex(let r), .table(let r),
+             .list(let r, _), .codeBlock(let r), .listCodeBlock(let r), .htmlBlock(let r), .blockLatex(let r), .table(let r),
              .thematicBreak(let r), .blank(let r):
             return r
         case .frontMatter(let block):
@@ -180,7 +182,7 @@ enum DocumentAST {
             return heading(block.range, ns, scoped: scoped, registry: registry)
         case .blockquote:
             return .blockquote(range: block.range, inlines: scoped
-                ? QuoteListGeometry.inlineSegments(in: block.range, scopedRanges: scopedRanges, ns: ns)
+                ? QuoteListGeometry.inlineSegments(in: block.range, scopedRanges: scopedRanges, ns: ns, roles: block.quoteLines)
                     .flatMap { InlineParser.parse(ns, range: $0, registry: registry) }
                 : [])
         case .list:
@@ -189,12 +191,15 @@ enum DocumentAST {
                 ns,
                 scopedRanges: scopedRanges,
                 itemStarts: itemStarts,
+                htmlRanges: block.htmlRanges,
                 registry: registry
             )
         case .fencedCode:
             return .codeBlock(range: block.range)
         case .listFencedCode:
             return .listCodeBlock(range: block.range)
+        case .htmlBlock:
+            return .htmlBlock(range: block.range)
         case .blockLatex:
             return .blockLatex(range: block.range)
         case .table:
@@ -296,6 +301,7 @@ enum DocumentAST {
         _ ns: NSString,
         scopedRanges: [NSRange]? = nil,
         itemStarts: ListItemStarts? = nil,
+        htmlRanges: [NSRange]? = nil,
         registry: ExtensionRegistry = .empty
     ) -> BlockNode {
         let lineRanges: [NSRange]
@@ -347,6 +353,17 @@ enum DocumentAST {
                 items.append(listItem(line, ns, scoped: true, registry: registry))
             } else {
                 items.append(continuationItem(line, ns, in: range, itemStarts: itemStarts, registry: registry))
+            }
+        }
+        if let htmlRanges {
+            for index in items.indices {
+                let content = items[index].contentRange
+                guard content.length > 0,
+                      let html = htmlRanges.first(where: { NSIntersectionRange($0, content).length > 0 }) else { continue }
+                let item = items[index]
+                items[index] = ListItem(range: item.range, marker: item.marker, ordered: item.ordered, number: item.number, checkbox: item.checkbox,
+                                checked: item.checked, indent: item.indent, contentRange: item.contentRange, inlines: [],
+                                continuationOf: item.continuationOf, htmlStart: max(html.location, content.location))
             }
         }
         return .list(range: range, items: items)

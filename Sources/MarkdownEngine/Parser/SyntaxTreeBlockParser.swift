@@ -54,6 +54,10 @@ extension BlockParser {
 
         var listCodeRanges = tree.listFencedCodeRanges[...]
         var itemStarts = tree.listItemStarts[...]
+        var quoteHeadings = tree.quoteHeadings[...]
+        var quoteContinuations = tree.quoteContinuationLines[...]
+        var listHTML = tree.listHTMLRanges.map { NSRange(location: $0.location + bodyStart, length: $0.length) }[...]
+        var quoteHTML = tree.quoteHTMLBlocks[...]
         for child in tree.root.children {
             var node = tree.nodes[child]
             guard node.range.length > 0 else { continue }
@@ -99,10 +103,23 @@ extension BlockParser {
                             chunkStarts.append(start + bodyStart)
                             itemStarts = itemStarts.dropFirst()
                         }
-                        blocks.append(Block(kind: .list, range: chunk, itemStarts: chunkStarts))
+                        while let html = listHTML.first, NSMaxRange(html) <= chunk.location { listHTML = listHTML.dropFirst() }
+                        var chunkHTML: [NSRange] = []
+                        for html in listHTML {
+                            guard html.location < NSMaxRange(chunk) else { break }
+                            let clipped = NSIntersectionRange(html, chunk)
+                            if clipped.length > 0 { chunkHTML.append(clipped) }
+                        }
+                        blocks.append(Block(kind: .list, range: chunk, itemStarts: chunkStarts,
+                                            htmlRanges: chunkHTML.isEmpty ? nil : chunkHTML))
                     }
                     index = end + 1
                 }
+            } else if kind == .blockquote {
+                let range = span(first, last)
+                blocks.append(Block(kind: kind, range: range,
+                                    quoteLines: QuoteLineRoles.roles(in: range, headings: &quoteHeadings, continuations: &quoteContinuations, html: &quoteHTML,
+                                                                     offset: bodyStart, lines: lines, lineIndex: lineIndex(containing:), units: units)))
             } else {
                 blocks.append(Block(kind: kind, range: span(first, last)))
             }
@@ -189,6 +206,8 @@ extension BlockParser {
             return .table
         case .thematicBreak:
             return .thematicBreak
+        case .htmlBlock:
+            return .htmlBlock
         default:
             return .paragraph
         }

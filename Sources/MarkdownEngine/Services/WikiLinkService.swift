@@ -143,8 +143,18 @@ public enum WikiLinkService {
     ) -> (storage: String, metadata: [RangeKey: LinkMetadata]) {
         let nsDisplay = displayText as NSString
         // No `[[` anywhere → storage == display; skip the O(document) rebuild.
-        if nsDisplay.range(of: "[[").location == NSNotFound {
-            return (displayText, [:])
+        var units = [unichar](repeating: 0, count: nsDisplay.length)
+        if !units.isEmpty { nsDisplay.getCharacters(&units, range: NSRange(location: 0, length: units.count)) }
+        let hasLinkOpener = units.withUnsafeBufferPointer { buffer in
+            var index = 1
+            while index < buffer.count {
+                if buffer[index] == 0x5B, buffer[index - 1] == 0x5B { return true }
+                index += 1
+            }
+            return false
+        }
+        if !hasLinkOpener {
+            return (String(decoding: units, as: UTF16.self), [:])
         }
         var storage = ""
         storage.reserveCapacity(nsDisplay.length)   // was displayText.count (O(doc) grapheme count)
@@ -239,13 +249,18 @@ public enum WikiLinkService {
         if previousMetadata.isEmpty {
             guard nsPrevStorage.length == nsDisplay.length - delta else { return nil }
             var storage = previousStorage
+            storage.makeContiguousUTF8()
             let lower = String.Index(utf16Offset: editedRange.location, in: storage)
             let upper = String.Index(utf16Offset: editedRange.location + oldEditLength, in: storage)
             guard let scalarLower = lower.samePosition(in: storage.unicodeScalars),
                   let scalarUpper = upper.samePosition(in: storage.unicodeScalars) else { return nil }
-            storage.unicodeScalars.replaceSubrange(scalarLower ..< scalarUpper, with: nsDisplay.substring(with: editedRange).unicodeScalars)
-            storage.makeContiguousUTF8()
-            return (storage, [:])
+            let replacement = nsDisplay.substring(with: editedRange)
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(storage.utf8.count + replacement.utf8.count)
+            bytes.append(contentsOf: storage.utf8[..<scalarLower])
+            bytes.append(contentsOf: replacement.utf8)
+            bytes.append(contentsOf: storage.utf8[scalarUpper...])
+            return (String(decoding: bytes, as: UTF8.self), [:])
         }
 
         // …and no existing link may overlap the edit (old display coordinates;

@@ -30,6 +30,7 @@ enum BlockKind: Equatable {
     case list            // consecutive list-item lines (`-`/`*`/`+` or `1.`/`1)`)
     case fencedCode      // ```…``` — opaque (no inline parsing inside)
     case listFencedCode
+    case htmlBlock
     case blockLatex      // $$…$$ — opaque
     case table           // GFM table — opaque (rendered as a unit)
     case thematicBreak   // `---` / `***` / `___` — produces no token today
@@ -43,6 +44,8 @@ struct Block: Equatable {
     let kind: BlockKind
     let range: NSRange
     var itemStarts: [Int]? = nil
+    var quoteLines: [QuoteLineRole]? = nil
+    var htmlRanges: [NSRange]? = nil
 }
 
 /// A resolved contiguous change between two buffer states, in UTF-16 units.
@@ -231,7 +234,7 @@ enum BlockParser {
         // A trailing fence/latex/extension block reaching the window end might continue past it.
         if let last = reparsed.last, NSMaxRange(last.range) >= winEndNew {
             switch last.kind {
-            case .fencedCode, .listFencedCode, .blockLatex, .ext: return nil
+            case .fencedCode, .listFencedCode, .blockLatex, .ext, .htmlBlock: return nil
             case .paragraph:
                 // The edit may have dissolved the separator that used to end
                 // this paragraph (backspace-joining two paragraphs): if the
@@ -497,6 +500,178 @@ enum BlockParser {
 private extension Block {
     /// A copy with the range moved by `d` UTF-16 units.
     func shifted(by d: Int) -> Block {
-        Block(kind: kind, range: NSRange(location: range.location + d, length: range.length), itemStarts: itemStarts?.map { $0 + d })
+        Block(kind: kind, range: NSRange(location: range.location + d, length: range.length), itemStarts: itemStarts?.map { $0 + d },
+              quoteLines: quoteLines?.map { $0.shifted(by: d) },
+              htmlRanges: htmlRanges?.map { NSRange(location: $0.location + d, length: $0.length) })
+    }
+}
+
+extension BlockParser {
+    static func listLineEditBlocks(oldChars o: [unichar], oldBlocks: [Block], newChars n: [unichar], diff: BufferDiff) -> [Block]? {
+        let changeStart = diff.changeStart
+        guard !oldBlocks.isEmpty, changeStart >= 0, diff.changeEndOld <= o.count, diff.changeEndNew <= n.count,
+              changeStart <= diff.changeEndOld, changeStart <= diff.changeEndNew,
+              diff.changeEndNew - diff.changeEndOld == diff.delta else { return nil }
+        for index in changeStart ..< diff.changeEndOld where !isListLineEditCharacter(o[index]) { return nil }
+        for index in changeStart ..< diff.changeEndNew where !isListLineEditCharacter(n[index]) { return nil }
+        guard let oldLine = listItemLine(o, containing: changeStart), changeStart > oldLine.contentStart,
+              let newLine = listItemLine(n, containing: changeStart), newLine.contentStart == oldLine.contentStart,
+              newLine.lineStart == oldLine.lineStart, newLine.lineEnd == oldLine.lineEnd + diff.delta else { return nil }
+        var low = 0, high = oldBlocks.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if oldBlocks[middle].range.location <= oldLine.lineStart { low = middle } else { high = middle - 1 }
+        }
+        let owner = oldBlocks[low]
+        guard owner.kind == .list, owner.range.location <= oldLine.lineStart, oldLine.lineEnd <= NSMaxRange(owner.range), owner.htmlRanges == nil else { return nil }
+        var blocks = Array(oldBlocks[..<low])
+        blocks.reserveCapacity(oldBlocks.count)
+        blocks.append(Block(kind: .list, range: NSRange(location: owner.range.location, length: owner.range.length + diff.delta),
+                            itemStarts: owner.itemStarts?.map { $0 >= diff.changeEndOld ? $0 + diff.delta : $0 }))
+        blocks.append(contentsOf: oldBlocks[(low + 1)...].map { $0.shifted(by: diff.delta) })
+        return blocks
+    }
+
+    static func listItemLinesEditBlocks(oldChars o: [unichar], oldBlocks: [Block], newChars n: [unichar], diff: BufferDiff) -> [Block]? {
+        let changeStart = diff.changeStart
+        guard !oldBlocks.isEmpty, changeStart > 0, diff.changeEndOld <= o.count, diff.changeEndNew <= n.count,
+              changeStart <= diff.changeEndOld, changeStart <= diff.changeEndNew,
+              diff.changeEndNew - diff.changeEndOld == diff.delta else { return nil }
+        var windowStart = changeStart
+        while windowStart > 0, o[windowStart - 1] != 0x0A { windowStart -= 1 }
+        guard windowStart > 0 else { return nil }
+        var oldWindowEnd = diff.changeEndOld
+        while oldWindowEnd < o.count, o[oldWindowEnd] != 0x0A { oldWindowEnd += 1 }
+        guard oldWindowEnd < o.count else { return nil }
+        oldWindowEnd += 1
+        let newWindowEnd = oldWindowEnd + diff.delta
+        guard newWindowEnd > windowStart, newWindowEnd <= n.count else { return nil }
+        var low = 0, high = oldBlocks.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if oldBlocks[middle].range.location <= windowStart { low = middle } else { high = middle - 1 }
+        }
+        let owner = oldBlocks[low]
+        let blockEnd = NSMaxRange(owner.range)
+        guard owner.kind == .list, let starts = owner.itemStarts, owner.range.location < windowStart, oldWindowEnd < blockEnd, owner.htmlRanges == nil else { return nil }
+        var previousStart = windowStart - 1
+        while previousStart > 0, o[previousStart - 1] != 0x0A { previousStart -= 1 }
+        guard previousStart >= owner.range.location,
+              let previous = simpleListLine(o, from: previousStart), case let .item(previousMarker, indent, marker, true) = previous.shape,
+              let after = simpleListLine(o, from: oldWindowEnd), case let .item(afterMarker, afterIndent, afterMarkerKey, true) = after.shape,
+              afterIndent == indent, afterMarkerKey == marker, after.lineEnd < blockEnd,
+              sortedContains(starts, previousMarker), sortedContains(starts, afterMarker) else { return nil }
+        var windowStarts: [Int] = []
+        var previousIsParagraph = true
+        var lineStart = windowStart
+        while lineStart < newWindowEnd {
+            guard let line = simpleListLine(n, from: lineStart), line.lineEnd < newWindowEnd else { return nil }
+            switch line.shape {
+            case .continuation:
+                guard previousIsParagraph else { return nil }
+            case let .item(markerStart, lineIndent, lineMarker, hasContent):
+                guard lineIndent == indent, lineMarker == marker else { return nil }
+                windowStarts.append(markerStart)
+                previousIsParagraph = hasContent
+            }
+            lineStart = line.lineEnd + 1
+        }
+        guard lineStart == newWindowEnd else { return nil }
+        var itemStarts = starts.filter { $0 < windowStart }
+        itemStarts.append(contentsOf: windowStarts)
+        itemStarts.append(contentsOf: starts.filter { $0 >= oldWindowEnd }.map { $0 + diff.delta })
+        var blocks = Array(oldBlocks[..<low])
+        blocks.reserveCapacity(oldBlocks.count)
+        blocks.append(Block(kind: .list, range: NSRange(location: owner.range.location, length: owner.range.length + diff.delta), itemStarts: itemStarts))
+        blocks.append(contentsOf: oldBlocks[(low + 1)...].map { $0.shifted(by: diff.delta) })
+        return blocks
+    }
+
+    private enum SimpleListLineShape {
+        case item(markerStart: Int, indent: Int, marker: unichar, hasContent: Bool)
+        case continuation
+    }
+
+    private static func simpleListLine(_ units: [unichar], from lineStart: Int) -> (shape: SimpleListLineShape, lineEnd: Int)? {
+        var lineEnd = lineStart
+        while lineEnd < units.count, units[lineEnd] != 0x0A { lineEnd += 1 }
+        guard lineEnd < units.count else { return nil }
+        var index = lineStart
+        while index < lineEnd, units[index] == 0x20 { index += 1 }
+        guard index < lineEnd else { return nil }
+        let indent = index - lineStart
+        func isLetter(_ unit: unichar) -> Bool { (0x41 ... 0x5A).contains(unit) || (0x61 ... 0x7A).contains(unit) }
+        func restIsSafe(from start: Int) -> Bool {
+            for position in start ..< lineEnd where !isListLineEditCharacter(units[position]) { return false }
+            return true
+        }
+        let first = units[index]
+        if isLetter(first) {
+            return restIsSafe(from: index) ? (.continuation, lineEnd) : nil
+        }
+        let markerStart = index
+        let marker: unichar
+        if first == 0x2D || first == 0x2A || first == 0x2B {
+            marker = first
+            index += 1
+        } else {
+            var digits = 0
+            while index < lineEnd, (0x30 ... 0x39).contains(units[index]), digits < 10 { index += 1; digits += 1 }
+            guard (1 ... 9).contains(digits), index < lineEnd, units[index] == 0x2E || units[index] == 0x29 else { return nil }
+            marker = units[index]
+            index += 1
+        }
+        if index == lineEnd || (index + 1 == lineEnd && units[index] == 0x20) {
+            return (.item(markerStart: markerStart, indent: indent, marker: marker, hasContent: false), lineEnd)
+        }
+        guard units[index] == 0x20, isLetter(units[index + 1]), restIsSafe(from: index + 1) else { return nil }
+        return (.item(markerStart: markerStart, indent: indent, marker: marker, hasContent: true), lineEnd)
+    }
+
+    private static func sortedContains(_ values: [Int], _ value: Int) -> Bool {
+        var low = 0, high = values.count
+        while low < high {
+            let middle = (low + high) / 2
+            if values[middle] < value { low = middle + 1 } else { high = middle }
+        }
+        return low < values.count && values[low] == value
+    }
+
+    private static func isListLineEditCharacter(_ unit: unichar) -> Bool {
+        switch unit {
+        case 0x41 ... 0x5A, 0x61 ... 0x7A, 0x30 ... 0x39, 0x20, 0x2E, 0x2C, 0x3B, 0x3A, 0x21, 0x3F, 0x27, 0x22, 0x28, 0x29, 0x2F: return true
+        default: return false
+        }
+    }
+
+    private static func listItemLine(_ units: [unichar], containing location: Int) -> (lineStart: Int, contentStart: Int, lineEnd: Int)? {
+        var lineStart = min(location, units.count)
+        while lineStart > 0, units[lineStart - 1] != 0x0A, units[lineStart - 1] != 0x0D { lineStart -= 1 }
+        var lineEnd = min(location, units.count)
+        while lineEnd < units.count, units[lineEnd] != 0x0A, units[lineEnd] != 0x0D { lineEnd += 1 }
+        for index in lineStart ..< lineEnd {
+            switch units[index] {
+            case 0x0B, 0x0C, 0x85, 0x2028, 0x2029, 0x3C, 0x3E, 0x7C, 0x24: return nil
+            default: continue
+            }
+        }
+        var index = lineStart
+        while index < lineEnd, units[index] == 0x20 || units[index] == 0x09 { index += 1 }
+        guard index < lineEnd else { return nil }
+        let marker = units[index]
+        if marker == 0x2D || marker == 0x2A || marker == 0x2B {
+            index += 1
+        } else {
+            var digits = 0
+            while index < lineEnd, (0x30 ... 0x39).contains(units[index]), digits < 10 { index += 1; digits += 1 }
+            guard (1 ... 9).contains(digits), index < lineEnd, units[index] == 0x2E || units[index] == 0x29 else { return nil }
+            index += 1
+        }
+        let markerEnd = index
+        while index < lineEnd, units[index] == 0x20 || units[index] == 0x09 { index += 1 }
+        guard index > markerEnd, index < lineEnd else { return nil }
+        let first = units[index]
+        guard (0x41 ... 0x5A).contains(first) || (0x61 ... 0x7A).contains(first) else { return nil }
+        return (lineStart, index, lineEnd)
     }
 }

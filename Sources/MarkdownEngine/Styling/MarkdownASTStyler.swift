@@ -79,7 +79,8 @@ enum MarkdownASTStyler {
             scopedRanges: scopedRanges,
             orderedDisplayNumbers: computeOrderedDisplayNumbers(blocks: blocks, ns: ns, itemStarts: itemStarts),
             listDepths: ListGeometry.depths(blocks: blocks, ns: ns, itemStarts: itemStarts),
-            itemStarts: itemStarts
+            itemStarts: itemStarts,
+            sourceBlocks: sourceBlocks
         )
         var attrs: [StyledRange] = []
         for block in blocks where ctx.inScope(block.range) {
@@ -88,7 +89,7 @@ enum MarkdownASTStyler {
         shrinkInactiveMarkers(in: blocks, ctx: ctx, into: &attrs)
 
         // Text/regex passes (AST-agnostic); AST code ranges drive the "skip inside code" checks.
-        let codeRanges = collectCodeRanges(in: blocks)
+        let codeRanges = collectCodeRanges(in: blocks, ctx: ctx)
         let checkboxRanges = collectCheckboxRanges(in: blocks)
         let linkRanges = collectLinkRanges(in: blocks)
         styleAutoLinks(ctx: ctx, codeRanges: codeRanges, linkRanges: linkRanges, into: &attrs)
@@ -98,7 +99,7 @@ enum MarkdownASTStyler {
 
     // MARK: - Text/regex-based passes (ported 1:1, AST-agnostic)
 
-    private static func collectCodeRanges(in blocks: [BlockNode]) -> [NSRange] {
+    private static func collectCodeRanges(in blocks: [BlockNode], ctx: Ctx) -> [NSRange] {
         var ranges: [NSRange] = []
         func walk(_ nodes: [InlineNode]) {
             for node in nodes {
@@ -113,12 +114,22 @@ enum MarkdownASTStyler {
         }
         for block in blocks {
             switch block {
-            case .codeBlock(let range), .listCodeBlock(let range): ranges.append(range)
+            case .codeBlock(let range), .listCodeBlock(let range), .htmlBlock(let range): ranges.append(range)
             case .frontMatter(let block): ranges.append(block.range)
-            case .paragraph(_, let inlines), .heading(_, _, _, let inlines), .blockquote(_, let inlines):
+            case .paragraph(_, let inlines), .heading(_, _, _, let inlines):
                 walk(inlines)
+            case .blockquote(let range, let inlines):
+                walk(inlines)
+                for role in QuoteLineRoles.roles(for: range, in: ctx.sourceBlocks) where role.isHTML {
+                    ranges.append(ctx.ns.lineRange(for: NSRange(location: role.location, length: 0)))
+                }
             case .list(_, let items):
-                for item in items { walk(item.inlines) }
+                for item in items {
+                    walk(item.inlines)
+                    if let htmlStart = item.htmlStart {
+                        ranges.append(NSRange(location: htmlStart, length: max(0, NSMaxRange(item.contentRange) - htmlStart)))
+                    }
+                }
             case .ext(let node):
                 walk(node.inlines)
             default: break
@@ -270,6 +281,12 @@ enum MarkdownASTStyler {
         var scan = ns.lineRange(for: NSRange(location: min(loc, ns.length), length: 0)).location
         while scan > 0 {
             let lineRange = ns.lineRange(for: NSRange(location: scan - 1, length: 0))
+            let shape = seedLineShape(lineRange, in: ns)
+            if shape == .unindentedProse { break }
+            if shape != .other {
+                scan = lineRange.location
+                continue
+            }
             let line = ns.substring(with: lineRange) as NSString
             let full = NSRange(location: 0, length: line.length)
             if (line as String).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -308,6 +325,38 @@ enum MarkdownASTStyler {
             for key in counters.keys where key > item.indent { counters[key] = nil }
         }
         return counters
+    }
+
+    private enum SeedLineShape { case blank, indentedProse, unindentedProse, other }
+
+    private static let seedMarkerCharacters = Set("-*+#>_|$".utf16)
+
+    private static func isSeedWhitespace(_ character: unichar) -> Bool {
+        if character < 0x80 { return character == 0x20 || (0x09 ... 0x0D).contains(character) }
+        guard let scalar = Unicode.Scalar(character) else { return false }
+        return CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
+
+    private static func seedLineShape(_ lineRange: NSRange, in ns: NSString) -> SeedLineShape {
+        let end = NSMaxRange(lineRange)
+        var index = lineRange.location
+        var onlySpacesAndTabs = true
+        while index < end {
+            let character = ns.character(at: index)
+            if character == 0x20 || character == 0x09 {
+                index += 1
+            } else if isSeedWhitespace(character) {
+                onlySpacesAndTabs = false
+                index += 1
+            } else {
+                break
+            }
+        }
+        guard index < end else { return .blank }
+        let first = ns.character(at: index)
+        guard onlySpacesAndTabs, first > 0x20, first < 0x7F, !(0x30 ... 0x39).contains(first),
+              !seedMarkerCharacters.contains(first) else { return .other }
+        return index > lineRange.location ? .indentedProse : .unindentedProse
     }
 
     private static func computeOrderedDisplayNumbers(blocks: [BlockNode], ns: NSString, itemStarts: ListItemStarts?) -> [Int: Int] {
@@ -695,7 +744,7 @@ enum MarkdownASTStyler {
     private static func styleIncompleteLinkBrackets(ctx: Ctx, codeRanges: [NSRange], checkboxRanges: [NSRange], into attrs: inout [StyledRange]) {
         // Every pattern starts with `\[`, so no `[` in the text ⇒ no match: skip
         // all 6 regex sweeps (the 78ms on hits=0 docs).
-        guard ctx.ns.range(of: "[").location != NSNotFound else { return }
+        guard ctx.scanRanges.contains(where: { ctx.ns.range(of: "[", options: [], range: $0).location != NSNotFound }) else { return }
         let muted = ctx.theme.mutedText
         let faded = ctx.theme.incompleteLink.withAlphaComponent(ctx.config.link.incompleteLinkAlpha)
         for re in incompleteLinkPatterns {
@@ -758,6 +807,7 @@ enum MarkdownASTStyler {
         let orderedDisplayNumbers: [Int: Int]
         let listDepths: [Int: Int]
         let itemStarts: ListItemStarts?
+        let sourceBlocks: [Block]
 
         /// True when a non-empty selection overlaps `range` — the selection
         /// counterpart of `isActive` for elements that reveal on select.
@@ -793,11 +843,7 @@ enum MarkdownASTStyler {
             styleInlines(inlines, font: font, ctx: ctx, into: &attrs)
 
         case .heading(let level, let range, let markers, let inlines):
-            let multiplier = ctx.config.headings.fontMultiplier(for: level)
-            let headingBase = NSFont.named(ctx.fontName, size: ctx.baseFont.pointSize * multiplier)
-                ?? .systemFont(ofSize: ctx.baseFont.pointSize * multiplier)
-            let headingFont = adding(.bold, to: headingBase)
-            let lineHeight = ceil(headingFont.ascender - headingFont.descender + headingFont.leading) + 1
+            let (headingFont, lineHeight) = headingFontAndLineHeight(level: level, ctx: ctx)
             let headingPara = NSMutableParagraphStyle()
             headingPara.minimumLineHeight = lineHeight
             headingPara.maximumLineHeight = lineHeight
@@ -814,8 +860,21 @@ enum MarkdownASTStyler {
 
         case .blockquote(let range, let inlines):
             var hiddenQuoteMarkers: [StyledRange] = []
-            styleBlockquote(range: range, ctx: ctx, into: &attrs, hiddenMarkers: &hiddenQuoteMarkers)
-            styleInlines(inlines, font: font, ctx: ctx, into: &attrs)
+            let roles = QuoteLineRoles.roles(for: range, in: ctx.sourceBlocks)
+            let rolesByLine = roles.isEmpty ? [:] : Dictionary(roles.map { ($0.location, $0) }, uniquingKeysWith: { first, _ in first })
+            styleBlockquote(range: range, roles: rolesByLine, ctx: ctx, into: &attrs, hiddenMarkers: &hiddenQuoteMarkers)
+            if roles.contains(where: \.isHeading) {
+                for node in inlines {
+                    let lineStart = ctx.ns.lineRange(for: NSRange(location: inlineStart(node), length: 0)).location
+                    if let role = rolesByLine[lineStart], role.isHeading {
+                        styleInlines([node], font: headingFontAndLineHeight(level: role.headingLevel, ctx: ctx).font, ctx: ctx, into: &attrs)
+                    } else {
+                        styleInlines([node], font: font, ctx: ctx, into: &attrs)
+                    }
+                }
+            } else {
+                styleInlines(inlines, font: font, ctx: ctx, into: &attrs)
+            }
             attrs.append(contentsOf: hiddenQuoteMarkers)
 
         case .list(let listRange, let items):
@@ -830,10 +889,16 @@ enum MarkdownASTStyler {
                               paragraphSpacing: endsList ? ctx.baseParagraphSpacing : itemSpacing,
                               ctx: ctx, into: &attrs)
                 styleInlines(item.inlines, font: font, ctx: ctx, into: &attrs)
+                if let htmlStart = item.htmlStart, NSMaxRange(item.contentRange) > htmlStart {
+                    attrs.append((NSRange(location: htmlStart, length: NSMaxRange(item.contentRange) - htmlStart),
+                                  [.font: ctx.codeFont, .spellingState: 0]))
+                }
             }
 
         case .codeBlock(let range):
             styleCodeBlock(range: range, ctx: ctx, into: &attrs)
+        case .htmlBlock(let range):
+            styleHTMLBlock(range: range, ctx: ctx, into: &attrs)
         case .listCodeBlock(let range):
             styleListCodeBlock(range: range, ctx: ctx, into: &attrs)
         case .thematicBreak(let range):
@@ -958,9 +1023,9 @@ enum MarkdownASTStyler {
     }
 
     private static func advanceQuotedList(_ tracker: inout QuoteListGeometry.Tracker, owners: inout [QuotedListOwner],
-                                          quote: QuoteListGeometry.Line, styled: Bool, ctx: Ctx)
+                                          quote: QuoteListGeometry.Line, lazy: Bool, html: QuoteLineRole?, styled: Bool, ctx: Ctx)
         -> (paragraph: NSMutableParagraphStyle?, item: QuotedListItem?, ownerContentX: CGFloat?) {
-        let step = tracker.advance(quote, in: ctx.ns)
+        let step = tracker.advance(quote, in: ctx.ns, paragraphContinuation: lazy, html: html)
         switch step {
         case .blank, .plain:
             owners.removeSubrange(min(owners.count, tracker.contentColumns.count)...)
@@ -1003,7 +1068,56 @@ enum MarkdownASTStyler {
         }
     }
 
-    private static func styleBlockquote(range: NSRange, ctx: Ctx, into attrs: inout [StyledRange], hiddenMarkers: inout [StyledRange]) {
+    private static func headingFontAndLineHeight(level: Int, ctx: Ctx) -> (font: NSFont, lineHeight: CGFloat) {
+        let multiplier = ctx.config.headings.fontMultiplier(for: level)
+        let headingBase = NSFont.named(ctx.fontName, size: ctx.baseFont.pointSize * multiplier)
+            ?? .systemFont(ofSize: ctx.baseFont.pointSize * multiplier)
+        let headingFont = adding(.bold, to: headingBase)
+        return (headingFont, ceil(headingFont.ascender - headingFont.descender + headingFont.leading) + 1)
+    }
+
+    private static func inlineStart(_ node: InlineNode) -> Int {
+        switch node {
+        case .text(let range): return range.location
+        case .code(let range, _), .emphasis(_, let range, _, _), .link(let range, _, _, _, _, _), .image(let range, _, _, _),
+             .wikiLink(let range, _, _, _), .imageEmbed(let range, _, _), .inlineLatex(let range, _, _), .escape(let range, _, _):
+            return range.location
+        case .ext(let node): return node.range.location
+        }
+    }
+
+    private static func styleQuotedHeadingLine(_ role: QuoteLineRole, contentRange: NSRange, item: QuotedListItem?, active: Bool,
+                                               para: NSMutableParagraphStyle, ctx: Ctx, into attrs: inout [StyledRange]) {
+        let (headingFont, lineHeight) = headingFontAndLineHeight(level: role.headingLevel, ctx: ctx)
+        para.minimumLineHeight = lineHeight
+        para.maximumLineHeight = lineHeight
+        let end = NSMaxRange(contentRange)
+        var textStart = max(contentRange.location, item.map { NSMaxRange($0.markerGroup) } ?? contentRange.location)
+        while textStart < end, ctx.ns.character(at: textStart) == 0x20 || ctx.ns.character(at: textStart) == 0x09 { textStart += 1 }
+        guard textStart < end else { return }
+        var marker: NSRange?
+        switch role.kind {
+        case .setextUnderline:
+            var markerEnd = end
+            while markerEnd > textStart, ctx.ns.character(at: markerEnd - 1) == 0x20 || ctx.ns.character(at: markerEnd - 1) == 0x09 { markerEnd -= 1 }
+            marker = NSRange(location: textStart, length: markerEnd - textStart)
+        case .atxHeading:
+            attrs.append((NSRange(location: textStart, length: end - textStart), [.font: headingFont]))
+            var markerEnd = textStart
+            while markerEnd < end, ctx.ns.character(at: markerEnd) == 0x23 { markerEnd += 1 }
+            while markerEnd < end, ctx.ns.character(at: markerEnd) == 0x20 || ctx.ns.character(at: markerEnd) == 0x09 { markerEnd += 1 }
+            if markerEnd > textStart { marker = NSRange(location: textStart, length: markerEnd - textStart) }
+        case .setextText:
+            attrs.append((NSRange(location: textStart, length: end - textStart), [.font: headingFont]))
+        case .continuation, .htmlStart, .html:
+            break
+        }
+        guard let marker else { return }
+        attrs.append((marker, [.foregroundColor: ctx.theme.headingMarker]))
+        if !active { shrink([marker], ctx: ctx, into: &attrs) }
+    }
+
+    private static func styleBlockquote(range: NSRange, roles: [Int: QuoteLineRole], ctx: Ctx, into attrs: inout [StyledRange], hiddenMarkers: inout [StyledRange]) {
         let end = min(NSMaxRange(range), ctx.scopedRanges.map { scopes in
             scopes.filter { NSIntersectionRange($0, range).length > 0 }.map { NSMaxRange($0) }.max() ?? range.location
         } ?? NSMaxRange(range))
@@ -1013,10 +1127,11 @@ enum MarkdownASTStyler {
         while lineStart < end {
             let line = ctx.ns.lineRange(for: NSRange(location: lineStart, length: 0))
             lineStart = NSMaxRange(line)
-            guard let quote = QuoteListGeometry.line(at: line.location, in: ctx.ns) else { continue }
+            let role = roles.isEmpty ? nil : roles[line.location]
+            guard let quote = QuoteListGeometry.line(at: line.location, in: ctx.ns, role: role) else { continue }
             let styled = line.location >= range.location && ctx.inScope(line)
             let enteringState = tracker.signature
-            let listed = advanceQuotedList(&tracker, owners: &owners, quote: quote, styled: styled, ctx: ctx)
+            let listed = advanceQuotedList(&tracker, owners: &owners, quote: quote, lazy: role?.kind == .continuation, html: role, styled: styled, ctx: ctx)
             guard styled else { continue }
             let markerRange = quote.markerRange
             let contentRange = quote.contentRange
@@ -1024,7 +1139,7 @@ enum MarkdownASTStyler {
 
             let textIndent = quoteTextIndent(level: quote.level)
             let para = NSMutableParagraphStyle()
-            if tracker.lineIsCode {
+            if tracker.lineIsCode, tracker.lineCodeStart == nil {
                 let codeIndent = (listed.ownerContentX ?? textIndent) + ctx.config.codeBlock.horizontalIndent
                 para.firstLineHeadIndent = codeIndent
                 para.headIndent = codeIndent
@@ -1039,22 +1154,30 @@ enum MarkdownASTStyler {
             para.minimumLineHeight = lineHeight
             para.maximumLineHeight = lineHeight
             let endsQuote = QuoteListGeometry.line(at: NSMaxRange(line), in: ctx.ns) == nil
+                && roles[NSMaxRange(line)] == nil
             para.paragraphSpacing = endsQuote ? ctx.baseParagraphSpacing : 0
             para.paragraphSpacingBefore = listed.item?.followsListLine == true
                 ? ctx.baseFont.pointSize * ctx.config.lists.itemSpacingInEms : 0
-            attrs.append((ctx.ns.paragraphRange(for: tokenRange), [.paragraphStyle: para]))
-
             if contentRange.length > 0 {
                 attrs.append((contentRange, [.foregroundColor: ctx.theme.mutedText]))
             }
-            if tracker.lineIsCode {
+            if let role, role.isHeading, !tracker.lineIsCode {
+                styleQuotedHeadingLine(role, contentRange: contentRange, item: listed.item, active: ctx.isActive(tokenRange),
+                                       para: para, ctx: ctx, into: &attrs)
+            }
+            attrs.append((ctx.ns.paragraphRange(for: tokenRange), [.paragraphStyle: para]))
+            if let codeStart = tracker.lineCodeStart, codeStart < NSMaxRange(contentRange) {
+                attrs.append((NSRange(location: codeStart, length: NSMaxRange(contentRange) - codeStart), [.font: ctx.codeFont, .spellingState: 0]))
+            } else if tracker.lineIsCode {
                 styleQuotedCodeLine(contentRange, containerColumn: tracker.codeContainerColumn, isFence: tracker.lineIsFence,
                                     active: ctx.isActive(tokenRange), ctx: ctx, into: &attrs)
             }
-            if ctx.isActive(tokenRange) {
-                attrs.append((markerRange, [.foregroundColor: ctx.theme.mutedText]))
-            } else {
-                hiddenMarkers.append((markerRange, [.foregroundColor: NSColor.clear, .font: ctx.inlineMarkerFont]))
+            if markerRange.length > 0 {
+                if ctx.isActive(tokenRange) {
+                    attrs.append((markerRange, [.foregroundColor: ctx.theme.mutedText]))
+                } else {
+                    hiddenMarkers.append((markerRange, [.foregroundColor: NSColor.clear, .font: ctx.inlineMarkerFont]))
+                }
             }
             if let item = listed.item, !item.ordered, item.marker.length > 0 {
                 attrs.append((item.marker, [.listDepth: item.depth]))
@@ -1093,6 +1216,19 @@ enum MarkdownASTStyler {
             attrs.append((NSRange(location: fenceStart, length: end - fenceStart),
                           [.foregroundColor: active ? ctx.theme.mutedText : NSColor.clear]))
         }
+    }
+
+    private static func styleHTMLBlock(range: NSRange, ctx: Ctx, into attrs: inout [StyledRange]) {
+        var visible = range
+        while visible.length > 0 {
+            let last = ctx.ns.character(at: NSMaxRange(visible) - 1)
+            guard last == 0x0A || last == 0x0D else { break }
+            visible.length -= 1
+        }
+        guard visible.length > 0 else { return }
+        attrs.append((visible, [
+            .font: ctx.codeFont, .backgroundColor: ctx.codeBackground, .paragraphStyle: ctx.codeParagraphStyle, .spellingState: 0,
+        ]))
     }
 
     private static func styleCodeBlock(range: NSRange, ctx: Ctx, into attrs: inout [StyledRange]) {
@@ -1351,7 +1487,7 @@ enum MarkdownASTStyler {
                 for item in items { shrinkInlineMarkers(item.inlines, ctx: ctx, into: &attrs) }
             case .ext(let node):
                 shrinkInlineMarkers(node.inlines, ctx: ctx, into: &attrs)
-            case .codeBlock, .listCodeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontMatter:
+            case .codeBlock, .listCodeBlock, .htmlBlock, .blockLatex, .table, .thematicBreak, .blank, .frontMatter:
                 break
             }
         }
