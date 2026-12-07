@@ -658,7 +658,10 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
 
     public func textViewDidBeginEditing(_ textView: UITextView) {
         guard let tv = textView as? NativeTextView else { return }
-        restyleForFocusChange(tv)
+        DispatchQueue.main.async { [weak self, weak tv] in
+            guard let self, let tv, tv.isFirstResponder else { return }
+            self.restyleForFocusChange(tv)
+        }
     }
 
     public func textViewDidEndEditing(_ textView: UITextView) {
