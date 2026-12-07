@@ -57,6 +57,10 @@ public enum InlinePreviewKey: Sendable {
     case moveUp, moveDown, confirm, confirmAndOpen, cancel
 }
 
+public enum DocumentStartKey: Sendable {
+    case moveLeft, moveUp
+}
+
 /// Request to replace an inline token's source with a new storage fragment.
 ///
 /// Embedders push one of these into

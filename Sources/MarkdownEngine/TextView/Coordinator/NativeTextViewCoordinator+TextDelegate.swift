@@ -1001,6 +1001,12 @@ extension NativeTextViewCoordinator {
             if let key, handler(key) { return true }
         }
         if let nativeTextView = textView as? NativeTextView,
+           let handler = onDocumentStartKey,
+           let key = nativeTextView.documentStartKey(for: commandSelector),
+           handler(key) {
+            return true
+        }
+        if let nativeTextView = textView as? NativeTextView,
            nativeTextView.startLineMoveFromHangingCaret(commandSelector) {
             return true
         }

@@ -115,6 +115,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     /// Fires on ↑/↓/Enter/Esc while an inline `[[…]]` preview is open, so the
     /// embedder can drive its autocomplete list. Return `true` to consume the key.
     public var onInlinePreviewKey: ((InlinePreviewKey) -> Bool)?
+    public var onDocumentStartKey: ((DocumentStartKey) -> Bool)?
     /// Fires when the caret's directive-completion context changes — entering
     /// a directive name or one of its arguments — and with `nil` to dismiss.
     /// The engine supplies the ranked candidates; the embedder draws the list
@@ -187,6 +188,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         onBuildContextMenu: ((NSMenu, NSRange) -> NSMenu)? = nil,
         onInlineSelectionChange: ((InlineSelectionState?) -> Void)? = nil,
         onInlinePreviewKey: ((InlinePreviewKey) -> Bool)? = nil,
+        onDocumentStartKey: ((DocumentStartKey) -> Bool)? = nil,
         onDirectiveCompletion: ((DirectiveCompletionContext?) -> Void)? = nil,
         pendingDirectiveCompletion: Binding<DirectiveCompletionRequest?> = .constant(nil),
         onCodeBlockSelectionChange: (([CodeBlockSelection]) -> Void)? = nil,
@@ -218,6 +220,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         self.onBuildContextMenu = onBuildContextMenu
         self.onInlineSelectionChange = onInlineSelectionChange
         self.onInlinePreviewKey = onInlinePreviewKey
+        self.onDocumentStartKey = onDocumentStartKey
         self.onDirectiveCompletion = onDirectiveCompletion
         self._pendingDirectiveCompletion = pendingDirectiveCompletion
         self.onCodeBlockSelectionChange = onCodeBlockSelectionChange
@@ -383,6 +386,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         context.coordinator.onBuildContextMenu = onBuildContextMenu
         context.coordinator.onInlineSelectionChange = onInlineSelectionChange
         context.coordinator.onInlinePreviewKey = onInlinePreviewKey
+        context.coordinator.onDocumentStartKey = onDocumentStartKey
         context.coordinator.onDirectiveCompletion = onDirectiveCompletion
         context.coordinator.onCodeBlockSelectionChange = onCodeBlockSelectionChange
         context.coordinator.isFocused = isFocused
@@ -807,6 +811,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         context.coordinator.onBuildContextMenu = onBuildContextMenu
         context.coordinator.onInlineSelectionChange = onInlineSelectionChange
         context.coordinator.onInlinePreviewKey = onInlinePreviewKey
+        context.coordinator.onDocumentStartKey = onDocumentStartKey
         context.coordinator.onDirectiveCompletion = onDirectiveCompletion
         context.coordinator.onCodeBlockSelectionChange = onCodeBlockSelectionChange
         context.coordinator.didInitialFormatting = true
@@ -845,6 +850,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         coordinator.lastWikiFingerprint = configuration.services.wikiLinks.fingerprint()
         coordinator.onCodeBlockSelectionChange = onCodeBlockSelectionChange
         coordinator.onInlinePreviewKey = onInlinePreviewKey
+        coordinator.onDocumentStartKey = onDocumentStartKey
         coordinator.onDirectiveCompletion = onDirectiveCompletion
         coordinator.userPrefersContinuousSpellChecking = configuration.spellChecking.continuousSpellChecking
         coordinator.userPrefersGrammarChecking = configuration.spellChecking.grammarChecking

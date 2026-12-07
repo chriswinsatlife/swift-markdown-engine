@@ -159,6 +159,7 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     var onBuildContextMenu: ((NSMenu, NSRange) -> NSMenu)?
     var onInlineSelectionChange: ((InlineSelectionState?) -> Void)?
     var onInlinePreviewKey: ((InlinePreviewKey) -> Bool)?
+    var onDocumentStartKey: ((DocumentStartKey) -> Bool)?
     /// Directive autocomplete: published whenever the caret's completion
     /// context changes, `nil` to dismiss. Detection and commit live in
     /// `NativeTextViewCoordinator+Directives.swift`.
