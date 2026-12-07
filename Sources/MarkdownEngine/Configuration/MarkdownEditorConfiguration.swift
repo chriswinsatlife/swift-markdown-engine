@@ -378,13 +378,26 @@ public struct TaskCheckboxStyle: Sendable {
     public var uncheckedSymbolName: String
     /// SF Symbol drawn for a checked task item (`[x]`).
     public var checkedSymbolName: String
+    public var draw: (@Sendable (_ context: CGContext, _ rect: CGRect, _ isChecked: Bool) -> Void)?
+    public var drawIdentifier: String
 
     public init(
         uncheckedSymbolName: String = "square",
-        checkedSymbolName: String = "checkmark.square.fill"
+        checkedSymbolName: String = "checkmark.square.fill",
+        draw: (@Sendable (_ context: CGContext, _ rect: CGRect, _ isChecked: Bool) -> Void)? = nil,
+        drawIdentifier: String = ""
     ) {
         self.uncheckedSymbolName = uncheckedSymbolName
         self.checkedSymbolName = checkedSymbolName
+        self.draw = draw
+        self.drawIdentifier = drawIdentifier
+    }
+
+    public func drawsSame(as other: TaskCheckboxStyle) -> Bool {
+        uncheckedSymbolName == other.uncheckedSymbolName
+            && checkedSymbolName == other.checkedSymbolName
+            && (draw == nil) == (other.draw == nil)
+            && drawIdentifier == other.drawIdentifier
     }
 
     public static let `default` = TaskCheckboxStyle()

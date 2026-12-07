@@ -67,6 +67,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         self.parent = parent
         let styleChanged = fontName != parent.fontName || fontSize != parent.fontSize
             || !configuration.hasSameStyling(as: parent.configuration)
+            || !configuration.taskCheckbox.drawsSame(as: parent.configuration.taskCheckbox)
         configuration = parent.configuration
         cachedExtensionRegistry = configuration.extensionRegistry
         fontName = parent.fontName

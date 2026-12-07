@@ -551,6 +551,17 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         if nsView.autohidesScrollers != configuration.scrollers.autohidesScrollers {
             nsView.autohidesScrollers = configuration.scrollers.autohidesScrollers
         }
+        if !textView.configuration.taskCheckbox.drawsSame(as: configuration.taskCheckbox) {
+            textView.configuration.taskCheckbox = configuration.taskCheckbox
+            context.coordinator.configuration.taskCheckbox = configuration.taskCheckbox
+            if let tlm = textView.textLayoutManager {
+                tlm.invalidateLayout(for: tlm.documentRange)
+            }
+            textView.needsDisplay = true
+        } else {
+            textView.configuration.taskCheckbox = configuration.taskCheckbox
+            context.coordinator.configuration.taskCheckbox = configuration.taskCheckbox
+        }
         // When heightBehavior changes at runtime, re-measure and re-report so the
         // view reconfigures immediately (inflation toggles, overscroll zeroing).
         if heightBehaviorChanged {
