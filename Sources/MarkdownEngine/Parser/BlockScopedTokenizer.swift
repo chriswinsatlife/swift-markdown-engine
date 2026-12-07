@@ -50,12 +50,12 @@ extension MarkdownTokenizer {
         if let prevChars, let prevTokens {
             if let diff = BlockParser.scanDiff(old: prevChars, new: newChars) {
                 result = incrementalTokens(oldChars: prevChars, prevTokens: prevTokens, newChars: newChars, blocks: blocks, ns: ns, diff: diff, registry: registry)?.tokens
-                    ?? fullTokens(blocks: blocks, ns: ns, registry: registry)
+                    ?? fullTokens(blocks: blocks, ns: ns, chars: newChars, registry: registry)
             } else {
                 result = prevTokens   // identical text
             }
         } else {
-            result = fullTokens(blocks: blocks, ns: ns, registry: registry)
+            result = fullTokens(blocks: blocks, ns: ns, chars: newChars, registry: registry)
         }
 
         tokensLock.lock()
@@ -73,14 +73,110 @@ extension MarkdownTokenizer {
         tokensLock.unlock()
     }
 
-    static func fullTokens(blocks: [Block], ns: NSString, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
+    static func fullTokens(blocks: [Block], ns: NSString, chars: [unichar]? = nil, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
         var result: [MarkdownToken] = []
-        for block in blocks {
-            let delta = block.range.location
-            let relTokens = cachedBlockTokens(kind: block.kind, sub: ns.substring(with: block.range), registry: registry)
-            result.append(contentsOf: relTokens.map { $0.shifted(by: delta) })
+        for unit in tokenUnits(of: blocks, ns: ns, chars: chars) {
+            appendUnitTokens(unit, ns: ns, registry: registry, to: &result)
         }
         return result
+    }
+
+    static func appendUnitTokens(_ unit: Block, ns: NSString, registry: ExtensionRegistry, to result: inout [MarkdownToken]) {
+        let delta = unit.range.location
+        let relTokens = cachedBlockTokens(kind: unit.kind, sub: ns.substring(with: unit.range), registry: registry)
+        result.append(contentsOf: relTokens.map { $0.shifted(by: delta) })
+    }
+
+    static func tokensReusingUnchangedUnits(oldBlocks: [Block], oldChars: [unichar], prevTokens: [MarkdownToken],
+                                            newBlocks: [Block], newChars: [unichar],
+                                            ns: NSString, diff: BufferDiff, registry: ExtensionRegistry) -> [MarkdownToken] {
+        let oldUnits = tokenUnits(of: oldBlocks, ns: nil, chars: oldChars)
+        let newUnits = tokenUnits(of: newBlocks, ns: ns, chars: newChars)
+        let delta = diff.delta
+        var prefix = 0
+        let shared = min(oldUnits.count, newUnits.count)
+        while prefix < shared, oldUnits[prefix] == newUnits[prefix], NSMaxRange(newUnits[prefix].range) <= diff.changeStart {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < shared - prefix {
+            let old = oldUnits[oldUnits.count - 1 - suffix]
+            let new = newUnits[newUnits.count - 1 - suffix]
+            guard old.range.location >= diff.changeEndOld, old.kind == new.kind,
+                  old.range.location + delta == new.range.location, old.range.length == new.range.length else { break }
+            suffix += 1
+        }
+        let oldPrefixEnd = prefix > 0 ? NSMaxRange(oldUnits[prefix - 1].range) : 0
+        let oldSuffixStart = suffix > 0 ? oldUnits[oldUnits.count - suffix].range.location : Int.max
+        var result: [MarkdownToken] = []
+        result.reserveCapacity(prevTokens.count + 8)
+        for token in prevTokens where NSMaxRange(token.range) <= oldPrefixEnd && token.range.location < oldPrefixEnd {
+            result.append(token)
+        }
+        if prefix <= newUnits.count - 1 - suffix {
+            for index in prefix ... (newUnits.count - 1 - suffix) {
+                appendUnitTokens(newUnits[index], ns: ns, registry: registry, to: &result)
+            }
+        }
+        if suffix > 0 {
+            for token in prevTokens where token.range.location >= oldSuffixStart {
+                result.append(token.shifted(by: delta))
+            }
+        }
+        return result
+    }
+
+    static func tokenUnits(of blocks: [Block], ns: NSString?, chars: [unichar]?) -> [Block] {
+        var units: [Block] = []
+        units.reserveCapacity(blocks.count)
+        for block in blocks {
+            guard block.kind == .list, let starts = block.itemStarts, starts.count > 1 else {
+                units.append(block)
+                continue
+            }
+            appendListItemUnits(of: block, starts: starts, ns: ns, chars: chars, to: &units)
+        }
+        return units
+    }
+
+    private static func appendListItemUnits(of block: Block, starts: [Int], ns: NSString?, chars: [unichar]?, to units: inout [Block]) {
+        func character(_ index: Int) -> unichar {
+            if let chars { return chars[index] }
+            return ns?.character(at: index) ?? 0x0A
+        }
+        let blockStart = block.range.location
+        let blockEnd = NSMaxRange(block.range)
+        func spaceIndent(before start: Int) -> (lineStart: Int, columns: Int)? {
+            var lineStart = start
+            while lineStart > blockStart, character(lineStart - 1) == 0x20 || character(lineStart - 1) == 0x09 { lineStart -= 1 }
+            if lineStart > blockStart {
+                let previous = character(lineStart - 1)
+                guard previous == 0x0A || previous == 0x0D else { return nil }
+            }
+            var columns = 0
+            var index = lineStart
+            while index < blockEnd {
+                let current = character(index)
+                if current == 0x09 { return nil }
+                guard current == 0x20 else { break }
+                columns += 1
+                index += 1
+            }
+            return columns <= 3 ? (lineStart, columns) : nil
+        }
+        guard let firstStart = starts.first, firstStart >= blockStart,
+              let firstIndent = spaceIndent(before: firstStart), firstIndent.lineStart == blockStart else {
+            units.append(block)
+            return
+        }
+        var segmentStart = blockStart
+        for start in starts where start > blockStart && start < blockEnd {
+            guard let indent = spaceIndent(before: start), indent.columns == firstIndent.columns,
+                  indent.lineStart > segmentStart else { continue }
+            units.append(Block(kind: .list, range: NSRange(location: segmentStart, length: indent.lineStart - segmentStart)))
+            segmentStart = indent.lineStart
+        }
+        units.append(Block(kind: .list, range: NSRange(location: segmentStart, length: blockEnd - segmentStart)))
     }
 
     /// Reuse prefix/suffix tokens (suffix shifted) and re-tokenize only touched blocks,
@@ -142,10 +238,8 @@ extension MarkdownTokenizer {
 
         var result: [MarkdownToken] = []
         for t in prevTokens where NSMaxRange(t.range) <= regionStart { result.append(t) }   // prefix, unchanged
-        for i in lo...hi {                                                                   // changed window, retokenized
-            let off = blocks[i].range.location
-            let rel = cachedBlockTokens(kind: blocks[i].kind, sub: ns.substring(with: blocks[i].range), registry: registry)
-            result.append(contentsOf: rel.map { $0.shifted(by: off) })
+        for unit in tokenUnits(of: Array(blocks[lo...hi]), ns: ns, chars: n) {             // changed window, retokenized
+            appendUnitTokens(unit, ns: ns, registry: registry, to: &result)
         }
         for t in prevTokens where t.range.location >= regionEndOld { result.append(t.shifted(by: delta)) }  // suffix, shifted
         return (result, hi - lo + 1)

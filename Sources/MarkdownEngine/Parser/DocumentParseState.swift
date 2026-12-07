@@ -119,28 +119,35 @@ final class DocumentParseState {
                 newChars: newChars, newNS: ns, diff: diff, registry: registry
             )?.blocks
         }
+        let splicedBlocks = newBlocks != nil
+        var listLineBlocks = false
+        if newBlocks == nil, wasValid, let diff, registry.blockEntries.isEmpty {
+            newBlocks = BlockParser.listLineEditBlocks(oldChars: prevChars, oldBlocks: prevBlocks, newChars: newChars, diff: diff)
+                ?? BlockParser.listItemLinesEditBlocks(oldChars: prevChars, oldBlocks: prevBlocks, newChars: newChars, diff: diff)
+            listLineBlocks = newBlocks != nil
+        }
         let resolvedBlocks = newBlocks ?? BlockParser.computeBlocks(text, registry: registry)
         let tBlocks = DispatchTime.now().uptimeNanoseconds
 
         // 3. Tokens: prefix/suffix reuse on the same diff, full fallback.
         var newTokens: [MarkdownToken]?
-        if wasValid, let diff, newBlocks != nil {
+        if wasValid, let diff, splicedBlocks {
             newTokens = MarkdownTokenizer.incrementalTokens(
                 oldChars: prevChars, prevTokens: prevTokens,
                 newChars: newChars, blocks: resolvedBlocks, ns: ns, diff: diff, registry: registry
             )?.tokens
         }
         if newTokens == nil, wasValid, let diff, registry.blockEntries.isEmpty {
-            newTokens = MarkdownTokenizer.tokensReusingUnchangedBlocks(
-                oldBlocks: prevBlocks, prevTokens: prevTokens, newBlocks: resolvedBlocks,
+            newTokens = MarkdownTokenizer.tokensReusingUnchangedUnits(
+                oldBlocks: prevBlocks, oldChars: prevChars, prevTokens: prevTokens, newBlocks: resolvedBlocks, newChars: newChars,
                 ns: ns, diff: diff, registry: registry
             )
         }
-        let resolvedTokens = newTokens ?? MarkdownTokenizer.fullTokens(blocks: resolvedBlocks, ns: ns, registry: registry)
+        let resolvedTokens = newTokens ?? MarkdownTokenizer.fullTokens(blocks: resolvedBlocks, ns: ns, chars: newChars, registry: registry)
         let tTokens = DispatchTime.now().uptimeNanoseconds
         PerfTrace.note {
             let ms = { (a: UInt64, b: UInt64) in String(format: "%.2f", Double(b - a) / 1_000_000) }
-            let blockMode = newBlocks != nil ? "splice" : "FULL"
+            let blockMode = listLineBlocks ? "listLine" : newBlocks != nil ? "splice" : "FULL"
             let tokenMode = newTokens != nil ? "incremental" : "FULL"
             return "parseState split: buffer=\(ms(tStart, tBuffer))ms blocks(\(blockMode))=\(ms(tBuffer, tBlocks))ms tokens(\(tokenMode))=\(ms(tBlocks, tTokens))ms #blocks=\(resolvedBlocks.count) #tokens=\(resolvedTokens.count)"
         }
@@ -159,5 +166,24 @@ final class DocumentParseState {
         BlockParser.seedCache(chars: newChars, blocks: resolvedBlocks, fingerprint: registry.fingerprint)
         MarkdownTokenizer.seedCache(chars: newChars, tokens: resolvedTokens, fingerprint: registry.fingerprint)
         return resolvedTokens
+    }
+}
+
+extension DocumentParseState {
+    static func textsHaveIdenticalUTF16Units(_ first: String, _ second: String) -> Bool {
+        let firstText = first as NSString
+        let secondText = second as NSString
+        let length = firstText.length
+        guard length == secondText.length else { return false }
+        guard length > 0 else { return true }
+        var firstUnits = [unichar](repeating: 0, count: length)
+        var secondUnits = [unichar](repeating: 0, count: length)
+        firstText.getCharacters(&firstUnits, range: NSRange(location: 0, length: length))
+        secondText.getCharacters(&secondUnits, range: NSRange(location: 0, length: length))
+        return firstUnits.withUnsafeBytes { firstBytes in
+            secondUnits.withUnsafeBytes { secondBytes in
+                memcmp(firstBytes.baseAddress!, secondBytes.baseAddress!, firstBytes.count) == 0
+            }
+        }
     }
 }

@@ -350,7 +350,7 @@ extension NativeTextViewCoordinator {
             // not have. `firstMatch` returns on the first ordered line, so a
             // numbered list answers at once; only a bullet block is scanned whole.
             let hasOrderedItem: (NSRange) -> Bool = { range in
-                MarkdownStyler.orderedListRegex.firstMatch(in: docString, options: [], range: range) != nil
+                MarkdownStyler.hasOrderedListLine(docString, in: range)
             }
             if let start = editBlocks.firstIndex(where: { b in
                 b.kind == .list

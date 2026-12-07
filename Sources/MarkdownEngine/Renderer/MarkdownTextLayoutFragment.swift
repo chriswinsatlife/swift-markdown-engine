@@ -133,6 +133,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     override func invalidateLayout() {
         cachedImageReach = nil
+        VisibleLayoutCoverage.noteChange(in: self)
         super.invalidateLayout()
     }
 
@@ -1093,6 +1094,9 @@ final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate
         textElement: NSTextElement
     ) -> NSTextLayoutFragment {
         let fragment = MarkdownTextLayoutFragment(textElement: textElement, range: textElement.elementRange)
+        if let coverage = VisibleLayoutCoverage.existing(for: textLayoutManager), let location = textElement.elementRange?.location {
+            coverage.noteChange(at: textLayoutManager.offset(from: textLayoutManager.documentRange.location, to: location))
+        }
         // Seed body font + paragraphStyle so the trailing fragment doesn't inherit heading metrics (FB15131180).
         if let textView = textLayoutManager.textContainer?.textView as? NativeTextView {
             let baseFont = textView.baseFont

@@ -270,6 +270,12 @@ enum MarkdownASTStyler {
         var scan = ns.lineRange(for: NSRange(location: min(loc, ns.length), length: 0)).location
         while scan > 0 {
             let lineRange = ns.lineRange(for: NSRange(location: scan - 1, length: 0))
+            let shape = seedLineShape(lineRange, in: ns)
+            if shape == .unindentedProse { break }
+            if shape != .other {
+                scan = lineRange.location
+                continue
+            }
             let line = ns.substring(with: lineRange) as NSString
             let full = NSRange(location: 0, length: line.length)
             if (line as String).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -308,6 +314,38 @@ enum MarkdownASTStyler {
             for key in counters.keys where key > item.indent { counters[key] = nil }
         }
         return counters
+    }
+
+    private enum SeedLineShape { case blank, indentedProse, unindentedProse, other }
+
+    private static let seedMarkerCharacters = Set("-*+#>_|$".utf16)
+
+    private static func isSeedWhitespace(_ character: unichar) -> Bool {
+        if character < 0x80 { return character == 0x20 || (0x09 ... 0x0D).contains(character) }
+        guard let scalar = Unicode.Scalar(character) else { return false }
+        return CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
+
+    private static func seedLineShape(_ lineRange: NSRange, in ns: NSString) -> SeedLineShape {
+        let end = NSMaxRange(lineRange)
+        var index = lineRange.location
+        var onlySpacesAndTabs = true
+        while index < end {
+            let character = ns.character(at: index)
+            if character == 0x20 || character == 0x09 {
+                index += 1
+            } else if isSeedWhitespace(character) {
+                onlySpacesAndTabs = false
+                index += 1
+            } else {
+                break
+            }
+        }
+        guard index < end else { return .blank }
+        let first = ns.character(at: index)
+        guard onlySpacesAndTabs, first > 0x20, first < 0x7F, !(0x30 ... 0x39).contains(first),
+              !seedMarkerCharacters.contains(first) else { return .other }
+        return index > lineRange.location ? .indentedProse : .unindentedProse
     }
 
     private static func computeOrderedDisplayNumbers(blocks: [BlockNode], ns: NSString, itemStarts: ListItemStarts?) -> [Int: Int] {
@@ -695,7 +733,7 @@ enum MarkdownASTStyler {
     private static func styleIncompleteLinkBrackets(ctx: Ctx, codeRanges: [NSRange], checkboxRanges: [NSRange], into attrs: inout [StyledRange]) {
         // Every pattern starts with `\[`, so no `[` in the text ⇒ no match: skip
         // all 6 regex sweeps (the 78ms on hits=0 docs).
-        guard ctx.ns.range(of: "[").location != NSNotFound else { return }
+        guard ctx.scanRanges.contains(where: { ctx.ns.range(of: "[", options: [], range: $0).location != NSNotFound }) else { return }
         let muted = ctx.theme.mutedText
         let faded = ctx.theme.incompleteLink.withAlphaComponent(ctx.config.link.incompleteLinkAlpha)
         for re in incompleteLinkPatterns {

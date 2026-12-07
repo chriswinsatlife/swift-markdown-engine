@@ -194,6 +194,9 @@ extension NativeTextViewCoordinator {
                 tlm.invalidateLayout(for: tlm.documentRange)
             }
             tlm.ensureLayout(for: tlm.documentRange)
+            VisibleLayoutCoverage.attached(to: tlm).noteFullLayout(
+                storage: textView.textStorage, containerWidth: tlm.textContainer?.size.width ?? -1,
+                documentLength: tlm.offset(from: tlm.documentRange.location, to: tlm.documentRange.endLocation))
         }
 
         // The re-entrant textViewDidChangeSelection was suppressed for this rebuild
@@ -282,7 +285,7 @@ extension NativeTextViewCoordinator {
             // Generation moved but the text may still be identical (e.g. an
             // attribute-only pass): confirm via NSString.isEqual (a byte
             // compare — the bridged Swift `==` walked 139k chars per keystroke).
-            if let cachedParsedText, (cachedParsedText as NSString).isEqual(to: text) {
+            if let cachedParsedText, DocumentParseState.textsHaveIdenticalUTF16Units(cachedParsedText, text) {
                 cachedParseGeneration = parseGeneration
                 return cachedParsedDocument
             }

@@ -220,7 +220,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         let length = (text as NSString).length
         if let cachedParsedDocument, cachedParsedLength == length {
             if cachedParseGeneration == parseGeneration { return cachedParsedDocument }
-            if let cachedParsedText, (cachedParsedText as NSString).isEqual(to: text) {
+            if let cachedParsedText, DocumentParseState.textsHaveIdenticalUTF16Units(cachedParsedText, text) {
                 cachedParseGeneration = parseGeneration
                 return cachedParsedDocument
             }
@@ -562,7 +562,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
             }
             let blocks = parsed.blocks
             let hasOrderedItem: (NSRange) -> Bool = { range in
-                MarkdownStyler.orderedListRegex.firstMatch(in: docString, options: [], range: range) != nil
+                MarkdownStyler.hasOrderedListLine(docString, in: range)
             }
             if let start = blocks.firstIndex(where: { block in
                 block.kind == .list

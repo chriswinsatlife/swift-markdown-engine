@@ -492,9 +492,18 @@ extension NativeTextView {
     func ensureVisibleLayout() {
         guard let tlm = textLayoutManager else { return }
         let visBot = visibleRect.maxY
-        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
-            fragment.layoutFragmentFrame.minY <= visBot
+        let coverage = VisibleLayoutCoverage.attached(to: tlm)
+        let documentStart = tlm.documentRange.location
+        let documentLength = tlm.offset(from: documentStart, to: tlm.documentRange.endLocation)
+        let startOffset = min(documentLength, coverage.walkStartOffset(storage: textStorage, containerWidth: tlm.textContainer?.size.width ?? -1))
+        let start = startOffset == 0 ? documentStart
+            : tlm.textContentManager?.location(documentStart, offsetBy: startOffset) ?? documentStart
+        var lastEnd: NSTextLocation?
+        tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            lastEnd = fragment.rangeInElement.endLocation
+            return fragment.layoutFragmentFrame.minY <= visBot
         }
+        coverage.finishWalk(coveredEnd: lastEnd.map { tlm.offset(from: documentStart, to: $0) } ?? 0)
     }
 }
 #endif
