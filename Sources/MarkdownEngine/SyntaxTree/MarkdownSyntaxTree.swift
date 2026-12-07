@@ -164,7 +164,10 @@ public struct MarkdownSyntaxTree: Sendable {
             let record = records[index]
             index += 1
             if skippedDepth > 0 || (stack.count > maximumDepth && record.record_type != 2) {
-                let quoteDepth = skippedBlockQuoteDepth + (topLevelIsBlockQuote ? 1 : 0)
+                var quoteDepth = skippedBlockQuoteDepth + (topLevelIsBlockQuote ? 1 : 0)
+                if quoteDepth > 0, skippedBlockQuoteDepth > 0, record.record_type == 1 || record.record_type == 7 || record.record_type == 8 {
+                    quoteDepth = (topLevelIsBlockQuote ? 1 : 0) + (skippedTags.firstIndex { $0 != 3 } ?? skippedTags.count)
+                }
                 if quoteDepth > 0, record.record_type == 1, record.tag == 2 {
                     quoteHeadings.append(QuoteHeadingRecord(range: utf16Range(record), level: Int(record.first_value), depth: quoteDepth))
                 } else if quoteDepth > 0, record.record_type == 7 || record.record_type == 8,
@@ -265,7 +268,10 @@ public struct MarkdownSyntaxTree: Sendable {
         while index < units.count, units[index] == 0x3E {
             level += 1
             index += 1
-            if index < units.count, units[index] == 0x20 || units[index] == 0x09 { index += 1 }
+            var next = index
+            while next < units.count, units[next] == 0x20 || units[next] == 0x09 { next += 1 }
+            guard next < units.count, units[next] == 0x3E else { break }
+            index = next
         }
         return level
     }
