@@ -490,18 +490,25 @@ public struct HeadingStyle: Sendable {
     /// Font-size multiplier per heading level (1...6).
     public var fontMultipliers: [CGFloat]
     public var spacingAboveInBodyEms: CGFloat
+    public var spacingAboveInBodyEmsByLevel: [Int: CGFloat]
 
     public init(
         fontMultipliers: [CGFloat] = [2.0, 1.5, 1.17, 1.0, 0.83, 0.67],
-        spacingAboveInBodyEms: CGFloat = 1.5
+        spacingAboveInBodyEms: CGFloat = 1.5,
+        spacingAboveInBodyEmsByLevel: [Int: CGFloat] = [:]
     ) {
         self.fontMultipliers = fontMultipliers
         self.spacingAboveInBodyEms = spacingAboveInBodyEms
+        self.spacingAboveInBodyEmsByLevel = spacingAboveInBodyEmsByLevel
     }
 
     public func fontMultiplier(for level: Int) -> CGFloat {
         let index = max(1, min(level, fontMultipliers.count)) - 1
         return fontMultipliers[index]
+    }
+
+    public func spacingAboveInBodyEms(for level: Int) -> CGFloat {
+        spacingAboveInBodyEmsByLevel[level] ?? spacingAboveInBodyEms
     }
 
     public static let `default` = HeadingStyle()

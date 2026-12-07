@@ -803,7 +803,7 @@ enum MarkdownASTStyler {
             headingPara.maximumLineHeight = lineHeight
             let headingParagraph = ctx.ns.paragraphRange(for: range)
             headingPara.paragraphSpacingBefore = headingParagraph.location == 0 ? 0
-                : max(0, ctx.baseFont.pointSize * ctx.config.headings.spacingAboveInBodyEms - ctx.baseParagraphSpacing)
+                : max(0, ctx.baseFont.pointSize * ctx.config.headings.spacingAboveInBodyEms(for: level) - ctx.baseParagraphSpacing)
             headingPara.paragraphSpacing = ctx.baseParagraphSpacing
             attrs.append((headingParagraph, [.paragraphStyle: headingPara]))
             attrs.append((range, [.font: headingFont]))
