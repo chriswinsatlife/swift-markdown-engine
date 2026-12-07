@@ -97,6 +97,9 @@ public enum MarkdownHTMLRenderer {
         case .codeBlock(let range), .listCodeBlock(let range):
             return renderCodeBlock(range: range, ns: ns)
 
+        case .htmlBlock(let range):
+            return "<pre><code>\(escape(ns.substring(with: range).trimmingCharacters(in: .newlines)))</code></pre>"
+
         case .blockLatex(let range):
             return "<pre>\(escape(ns.substring(with: range).trimmingCharacters(in: .newlines)))</pre>"
 

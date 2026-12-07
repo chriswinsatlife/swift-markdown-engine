@@ -46,7 +46,7 @@ enum BlockLevelTokenizer {
     static func tokens(for kind: BlockKind, in sub: NSString, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
         switch kind {
         case .fencedCode, .listFencedCode: return codeBlock(in: sub)
-        case .frontMatter: return []
+        case .frontMatter, .htmlBlock: return []
         case .heading:     return heading(in: sub)
         case .blockquote:  return blockquote(in: sub)
         case .table:       return table(in: sub)

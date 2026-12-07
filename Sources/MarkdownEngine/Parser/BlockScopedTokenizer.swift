@@ -249,7 +249,7 @@ extension MarkdownTokenizer {
     /// the token logic. The key carries the registry fingerprint — the same text
     /// tokenizes differently under a different extension set.
     static func cachedBlockTokens(kind: BlockKind, sub: String, registry: ExtensionRegistry = .empty) -> [MarkdownToken] {
-        if kind == .frontMatter { return [] }
+        if kind == .frontMatter || kind == .htmlBlock { return [] }
         let key = registry.fingerprint.isEmpty ? sub : registry.fingerprint + "\u{1F}" + sub
         blockTokenLock.lock()
         if let cached = blockTokenCache[key] {

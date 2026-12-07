@@ -29,6 +29,11 @@ enum QuoteListGeometry {
             let owners: Int
         }
 
+        private struct HTMLBlockState: Equatable {
+            let containerColumn: Int
+            let owners: Int
+        }
+
         private(set) var level = 0
         private(set) var contentColumns: [Int] = []
         private(set) var previousBlank = true
@@ -38,6 +43,8 @@ enum QuoteListGeometry {
         private(set) var lineIsCode = false
         private(set) var lineIsFence = false
         private(set) var codeContainerColumn = 0
+        private(set) var lineCodeStart: Int?
+        private var htmlBlock: HTMLBlockState?
 
         var isInsideFence: Bool { fence != nil }
 
@@ -50,6 +57,7 @@ enum QuoteListGeometry {
         var signature: String {
             var value = "\(level)|\(previousBlank ? 1 : 0)\(paragraphOpen ? 1 : 0)\(emptyItemOpen ? 1 : 0)|" + contentColumns.map(String.init).joined(separator: ",")
             if let fence { value += "|\(fence.level)\(fence.marker)\(fence.length)@\(fence.containerColumn)/\(fence.owners)" }
+            if let htmlBlock { value += "|html\(htmlBlock.containerColumn)/\(htmlBlock.owners)" }
             return value
         }
 
@@ -64,10 +72,70 @@ enum QuoteListGeometry {
             owners > 0 ? .continuation(ownerDepth: owners - 1, whitespace: whitespace) : .plain
         }
 
-        mutating func advance(_ quote: Line, in ns: NSString, paragraphContinuation: Bool = false) -> Step {
+        mutating func advance(_ quote: Line, in ns: NSString, paragraphContinuation: Bool = false, html role: QuoteLineRole? = nil) -> Step {
+            guard let role, role.isHTML else {
+                htmlBlock = nil
+                return advanceLine(quote, in: ns, paragraphContinuation: paragraphContinuation)
+            }
+            let content = quote.contentRange
+            let end = NSMaxRange(content)
+            var index = content.location
+            var column = 0
+            while index < end {
+                let unit = ns.character(at: index)
+                if unit == 0x20 { column += 1 } else if unit == 0x09 { column += 4 - column % 4 } else { break }
+                index += 1
+            }
+            let whitespace = NSRange(location: content.location, length: index - content.location)
+            if role.kind == .html, let open = htmlBlock, quote.level == level {
+                resetLineFlags()
+                fence = nil
+                if index == end {
+                    closeLine(blank: true, paragraph: false)
+                    markCode(containerColumn: open.containerColumn, fence: false)
+                    return .blank
+                }
+                closeLine(blank: false, paragraph: false)
+                markCode(containerColumn: open.containerColumn, fence: false)
+                return ownedStep(open.owners, whitespace: whitespace)
+            }
+            let htmlStart = quote.line.location + role.htmlOffset
+            if htmlStart <= index {
+                resetLineFlags()
+                if quote.level != level {
+                    level = quote.level
+                    contentColumns = []
+                    closeLine(blank: true, paragraph: false)
+                }
+                fence = nil
+                while let last = contentColumns.last, last > column { contentColumns.removeLast() }
+                let containerColumn = contentColumns.last ?? 0
+                htmlBlock = HTMLBlockState(containerColumn: containerColumn, owners: contentColumns.count)
+                closeLine(blank: false, paragraph: false)
+                markCode(containerColumn: containerColumn, fence: false)
+                return ownedStep(contentColumns.count, whitespace: whitespace)
+            }
+            let step = advanceLine(quote, in: ns, paragraphContinuation: false)
+            fence = nil
+            htmlBlock = HTMLBlockState(containerColumn: contentColumns.last ?? 0, owners: contentColumns.count)
+            paragraphOpen = false
+            emptyItemOpen = false
+            lineIsCode = true
+            lineIsFence = false
+            codeContainerColumn = 0
+            lineCodeStart = htmlStart
+            return step
+        }
+
+        private mutating func resetLineFlags() {
             lineIsCode = false
             lineIsFence = false
             codeContainerColumn = 0
+            lineCodeStart = nil
+        }
+
+        private mutating func advanceLine(_ quote: Line, in ns: NSString, paragraphContinuation: Bool) -> Step {
+            resetLineFlags()
             if let open = fence, quote.level > open.level {
                 closeLine(blank: false, paragraph: false)
                 markCode(containerColumn: 0, fence: false)
@@ -210,7 +278,7 @@ enum QuoteListGeometry {
         }
     }
 
-    static func line(at location: Int, in ns: NSString) -> Line? {
+    static func line(at location: Int, in ns: NSString, maximumLevel: Int = Int.max) -> Line? {
         guard location < ns.length else { return nil }
         let line = ns.lineRange(for: NSRange(location: location, length: 0))
         let lineEnd = NSMaxRange(line)
@@ -223,7 +291,7 @@ enum QuoteListGeometry {
         let markerStart = index
         var level = 0
         var cursor = index
-        while cursor < lineEnd, ns.character(at: cursor) == 0x3E {
+        while cursor < lineEnd, level < maximumLevel, ns.character(at: cursor) == 0x3E {
             level += 1
             cursor += 1
             if cursor < lineEnd, ns.character(at: cursor) == 0x20 || ns.character(at: cursor) == 0x09 { cursor += 1 }
@@ -242,6 +310,7 @@ enum QuoteListGeometry {
     }
 
     static func line(at location: Int, in ns: NSString, role: QuoteLineRole?) -> Line? {
+        if let role, role.isHTML, role.level > 0 { return line(at: location, in: ns, maximumLevel: role.level) }
         let marked = line(at: location, in: ns)
         guard let role, role.level > (marked?.level ?? 0), location < ns.length else { return marked }
         if let marked {
@@ -272,7 +341,8 @@ enum QuoteListGeometry {
         return start
     }
 
-    static func restyleScope(ofEditedRange editedRange: NSRange, restyledThrough restyledEnd: Int, in ns: NSString, storage: NSAttributedString?) -> NSRange? {
+    static func restyleScope(ofEditedRange editedRange: NSRange, restyledThrough restyledEnd: Int, in ns: NSString, storage: NSAttributedString?,
+                             blocks: [Block]? = nil) -> NSRange? {
         let length = ns.length
         guard length > 0, let storage else { return nil }
         let lastEditedLine = ns.lineRange(for: NSRange(location: min(max(editedRange.location, NSMaxRange(editedRange) - 1), length - 1), length: 0))
@@ -280,8 +350,9 @@ enum QuoteListGeometry {
         guard scopeStart < length, line(at: scopeStart, in: ns) != nil else { return nil }
         var tracker = Tracker()
         var cursor = runStart(beforeLineAt: scopeStart, in: ns)
-        while cursor < scopeStart, let quote = line(at: cursor, in: ns) {
-            _ = tracker.advance(quote, in: ns)
+        let htmlRoles = blocks.map { htmlRolesByLine(in: $0, from: cursor) } ?? [:]
+        while cursor < scopeStart, let quote = line(at: cursor, in: ns, role: htmlRoles[cursor]) {
+            _ = tracker.advance(quote, in: ns, html: htmlRoles[cursor])
             cursor = NSMaxRange(quote.line)
         }
         func drawnWithCurrentState(_ location: Int) -> Bool {
@@ -291,8 +362,8 @@ enum QuoteListGeometry {
         guard scopeStart < restyledEnd || !drawnWithCurrentState(scopeStart) else { return nil }
         cursor = scopeStart
         var linesRead = 0
-        while linesRead < 4096, let quote = line(at: cursor, in: ns) {
-            _ = tracker.advance(quote, in: ns)
+        while linesRead < 4096, let quote = line(at: cursor, in: ns, role: htmlRoles[cursor]) {
+            _ = tracker.advance(quote, in: ns, html: htmlRoles[cursor])
             cursor = NSMaxRange(quote.line)
             linesRead += 1
             if line(at: cursor, in: ns) == nil || (cursor >= restyledEnd && drawnWithCurrentState(cursor)) { break }
@@ -300,7 +371,30 @@ enum QuoteListGeometry {
         return NSRange(location: scopeStart, length: cursor - scopeStart)
     }
 
-    static func inlineSegments(in block: NSRange, scopedRanges: [NSRange]?, ns: NSString) -> [NSRange] {
+    static func htmlRolesByLine(in blocks: [Block], from location: Int) -> [Int: QuoteLineRole] {
+        var low = 0
+        var high = blocks.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if blocks[middle].range.location <= location { low = middle } else { high = middle - 1 }
+        }
+        var roles: [Int: QuoteLineRole] = [:]
+        var index = low
+        while index < blocks.count, index - low < 64 {
+            let block = blocks[index]
+            if block.kind == .blockquote {
+                for role in block.quoteLines ?? [] where role.isHTML { roles[role.location] = role }
+            } else if block.kind != .blank, block.range.location > location {
+                break
+            }
+            index += 1
+        }
+        return roles
+    }
+
+    static func inlineSegments(in block: NSRange, scopedRanges: [NSRange]?, ns: NSString, roles: [QuoteLineRole]? = nil) -> [NSRange] {
+        var htmlRoles: [Int: QuoteLineRole] = [:]
+        for role in roles ?? [] where role.isHTML { htmlRoles[role.location] = role }
         let blockEnd = min(NSMaxRange(block), ns.length)
         guard block.location < blockEnd else { return [] }
         var segments: [NSRange] = []
@@ -311,12 +405,13 @@ enum QuoteListGeometry {
         while cursor < blockEnd {
             let lineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
             cursor = min(NSMaxRange(lineRange), blockEnd)
-            guard let quote = line(at: lineRange.location, in: ns) else {
+            let htmlRole = htmlRoles[lineRange.location]
+            guard let quote = line(at: lineRange.location, in: ns, role: htmlRole) else {
                 previousBlank = false
                 continue
             }
             let insideFenceBefore = tracker.isInsideFence
-            let step = tracker.advance(quote, in: ns)
+            let step = tracker.advance(quote, in: ns, html: htmlRole)
             if tracker.lineIsCode {
                 if segmentStart < lineRange.location {
                     segments.append(NSRange(location: segmentStart, length: lineRange.location - segmentStart))

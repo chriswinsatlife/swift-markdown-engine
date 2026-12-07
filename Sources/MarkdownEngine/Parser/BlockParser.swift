@@ -30,6 +30,7 @@ enum BlockKind: Equatable {
     case list            // consecutive list-item lines (`-`/`*`/`+` or `1.`/`1)`)
     case fencedCode      // ```…``` — opaque (no inline parsing inside)
     case listFencedCode
+    case htmlBlock
     case blockLatex      // $$…$$ — opaque
     case table           // GFM table — opaque (rendered as a unit)
     case thematicBreak   // `---` / `***` / `___` — produces no token today
@@ -44,6 +45,7 @@ struct Block: Equatable {
     let range: NSRange
     var itemStarts: [Int]? = nil
     var quoteLines: [QuoteLineRole]? = nil
+    var htmlRanges: [NSRange]? = nil
 }
 
 /// A resolved contiguous change between two buffer states, in UTF-16 units.
@@ -232,7 +234,7 @@ enum BlockParser {
         // A trailing fence/latex/extension block reaching the window end might continue past it.
         if let last = reparsed.last, NSMaxRange(last.range) >= winEndNew {
             switch last.kind {
-            case .fencedCode, .listFencedCode, .blockLatex, .ext: return nil
+            case .fencedCode, .listFencedCode, .blockLatex, .ext, .htmlBlock: return nil
             case .paragraph:
                 // The edit may have dissolved the separator that used to end
                 // this paragraph (backspace-joining two paragraphs): if the
@@ -499,7 +501,8 @@ private extension Block {
     /// A copy with the range moved by `d` UTF-16 units.
     func shifted(by d: Int) -> Block {
         Block(kind: kind, range: NSRange(location: range.location + d, length: range.length), itemStarts: itemStarts?.map { $0 + d },
-              quoteLines: quoteLines?.map { $0.shifted(by: d) })
+              quoteLines: quoteLines?.map { $0.shifted(by: d) },
+              htmlRanges: htmlRanges?.map { NSRange(location: $0.location + d, length: $0.length) })
     }
 }
 
@@ -520,7 +523,7 @@ extension BlockParser {
             if oldBlocks[middle].range.location <= oldLine.lineStart { low = middle } else { high = middle - 1 }
         }
         let owner = oldBlocks[low]
-        guard owner.kind == .list, owner.range.location <= oldLine.lineStart, oldLine.lineEnd <= NSMaxRange(owner.range) else { return nil }
+        guard owner.kind == .list, owner.range.location <= oldLine.lineStart, oldLine.lineEnd <= NSMaxRange(owner.range), owner.htmlRanges == nil else { return nil }
         var blocks = Array(oldBlocks[..<low])
         blocks.reserveCapacity(oldBlocks.count)
         blocks.append(Block(kind: .list, range: NSRange(location: owner.range.location, length: owner.range.length + diff.delta),
@@ -550,7 +553,7 @@ extension BlockParser {
         }
         let owner = oldBlocks[low]
         let blockEnd = NSMaxRange(owner.range)
-        guard owner.kind == .list, let starts = owner.itemStarts, owner.range.location < windowStart, oldWindowEnd < blockEnd else { return nil }
+        guard owner.kind == .list, let starts = owner.itemStarts, owner.range.location < windowStart, oldWindowEnd < blockEnd, owner.htmlRanges == nil else { return nil }
         var previousStart = windowStart - 1
         while previousStart > 0, o[previousStart - 1] != 0x0A { previousStart -= 1 }
         guard previousStart >= owner.range.location,

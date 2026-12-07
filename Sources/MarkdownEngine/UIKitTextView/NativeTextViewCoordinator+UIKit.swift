@@ -553,7 +553,7 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
         if let quoteScope = QuoteListGeometry.restyleScope(
             ofEditedRange: safeEditedRange,
             restyledThrough: max(NSMaxRange(paragraphRange), nextParagraph.location == NSNotFound ? 0 : NSMaxRange(nextParagraph)),
-            in: fullText, storage: tv.textStorage) {
+            in: fullText, storage: tv.textStorage, blocks: parsed.blocks) {
             candidates.append(quoteScope)
         }
         if pendingListStructureEdit || isUndoRedo || blockStructureScope != nil {

@@ -90,6 +90,11 @@ struct QuoteContinuationRecord: Equatable, Sendable {
     let depth: Int
 }
 
+struct QuoteHTMLRecord: Equatable, Sendable {
+    let range: NSRange
+    let depth: Int
+}
+
 public struct MarkdownSyntaxNode: Equatable, Sendable {
     public let kind: MarkdownSyntaxKind
     public internal(set) var range: NSRange
@@ -104,6 +109,8 @@ public struct MarkdownSyntaxTree: Sendable {
     var listItemStarts: [Int] = []
     var quoteHeadings: [QuoteHeadingRecord] = []
     var quoteContinuationLines: [QuoteContinuationRecord] = []
+    var listHTMLRanges: [NSRange] = []
+    var quoteHTMLBlocks: [QuoteHTMLRecord] = []
 
     public var root: MarkdownSyntaxNode { nodes[0] }
 
@@ -158,6 +165,8 @@ public struct MarkdownSyntaxTree: Sendable {
         var listItemStarts: [Int] = []
         var quoteHeadings: [QuoteHeadingRecord] = []
         var quoteContinuationLines: [QuoteContinuationRecord] = []
+        var listHTMLRanges: [NSRange] = []
+        var quoteHTMLBlocks: [QuoteHTMLRecord] = []
         var topLevelIsBlockQuote = false
         var index = 0
         while index < records.count {
@@ -170,6 +179,9 @@ public struct MarkdownSyntaxTree: Sendable {
                 }
                 if quoteDepth > 0, record.record_type == 1, record.tag == 2 {
                     quoteHeadings.append(QuoteHeadingRecord(range: utf16Range(record), level: Int(record.first_value), depth: quoteDepth))
+                } else if quoteDepth > 0, record.record_type == 1, record.tag == 5,
+                          !skippedTags[(skippedTags.firstIndex { $0 != 3 } ?? skippedTags.count)...].contains(3) {
+                    quoteHTMLBlocks.append(QuoteHTMLRecord(range: utf16Range(record), depth: quoteDepth))
                 } else if quoteDepth > 0, record.record_type == 7 || record.record_type == 8,
                           let lineStart = lineStartAfterBreak(at: utf16Range(record).location, units: units),
                           quoteMarkerCount(lineAt: lineStart, units: units) < quoteDepth {
@@ -179,6 +191,8 @@ public struct MarkdownSyntaxTree: Sendable {
                     if skippedBlockQuoteDepth == 0, case .list = nodes[stack[stack.count - 1]].kind {
                         if record.tag == 4, record.first_value != 0 {
                             listFencedCodeRanges.append(utf16Range(record))
+                        } else if record.tag == 5 {
+                            listHTMLRanges.append(utf16Range(record))
                         } else if record.tag == 7 {
                             listItemStarts.append(itemRangeStartingAtMarker(utf16Range(record), units: units).location)
                         }
@@ -246,6 +260,8 @@ public struct MarkdownSyntaxTree: Sendable {
         tree.listItemStarts = listItemStarts
         tree.quoteHeadings = quoteHeadings
         tree.quoteContinuationLines = quoteContinuationLines
+        tree.listHTMLRanges = listHTMLRanges
+        tree.quoteHTMLBlocks = quoteHTMLBlocks
         return tree
     }
 

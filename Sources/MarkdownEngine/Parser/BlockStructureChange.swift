@@ -14,7 +14,8 @@ enum BlockStructureChange {
             guard old.kind == new.kind, old.range.length == new.range.length,
                   old.range.location + lengthDelta == new.range.location,
                   shiftedItemStartsEqual(old.itemStarts, new.itemStarts, lengthDelta: lengthDelta),
-                  QuoteLineRoles.shiftedEqual(old.quoteLines, new.quoteLines, lengthDelta: lengthDelta) else { break }
+                  QuoteLineRoles.shiftedEqual(old.quoteLines, new.quoteLines, lengthDelta: lengthDelta),
+                  shiftedRangesEqual(old.htmlRanges, new.htmlRanges, lengthDelta: lengthDelta) else { break }
             suffix += 1
         }
         let previousMiddle = prefix ..< previous.count - suffix
@@ -26,8 +27,14 @@ enum BlockStructureChange {
                old.range.length + lengthDelta == new.range.length {
                 let quoteRange = old.quoteLines == nil && new.quoteLines == nil ? nil
                     : QuoteLineRoles.changedRange(from: old.quoteLines, to: new.quoteLines, lengthDelta: lengthDelta, block: new.range)
-                guard let oldStarts = old.itemStarts, let newStarts = new.itemStarts else { return quoteRange }
-                return changedItemRange(from: oldStarts, to: newStarts, lengthDelta: lengthDelta, block: new.range)
+                let htmlRange = changedHTMLRange(from: old.htmlRanges, to: new.htmlRanges, lengthDelta: lengthDelta, block: new.range)
+                var itemRange: NSRange?
+                if let oldStarts = old.itemStarts, let newStarts = new.itemStarts {
+                    itemRange = changedItemRange(from: oldStarts, to: newStarts, lengthDelta: lengthDelta, block: new.range)
+                }
+                return [quoteRange, htmlRange, itemRange].compactMap { $0 }.reduce(nil as NSRange?) { union, range in
+                    union.map { NSUnionRange($0, range) } ?? range
+                }
             }
         }
         var start = Int.max
@@ -47,6 +54,38 @@ enum BlockStructureChange {
         }
         start = max(0, min(start, documentLength))
         end = max(start, min(end, documentLength))
+        return NSRange(location: start, length: end - start)
+    }
+
+    private static func shiftedRangesEqual(_ old: [NSRange]?, _ new: [NSRange]?, lengthDelta: Int) -> Bool {
+        guard let old, let new else { return old == nil && new == nil }
+        guard old.count == new.count else { return false }
+        for index in old.indices where old[index].location + lengthDelta != new[index].location || old[index].length != new[index].length { return false }
+        return true
+    }
+
+    private static func changedHTMLRange(from old: [NSRange]?, to new: [NSRange]?, lengthDelta: Int, block: NSRange) -> NSRange? {
+        let old = old ?? []
+        let new = new ?? []
+        guard old != new else { return nil }
+        let newSet = Set(new)
+        func kept(_ range: NSRange) -> Bool { newSet.contains(range) || newSet.contains(NSRange(location: range.location + lengthDelta, length: range.length)) }
+        let oldSet = Set(old)
+        let shiftedOldSet = Set(old.map { NSRange(location: $0.location + lengthDelta, length: $0.length) })
+        var start = Int.max
+        var end = Int.min
+        for range in new where !oldSet.contains(range) && !shiftedOldSet.contains(range) {
+            start = min(start, range.location)
+            end = max(end, NSMaxRange(range))
+        }
+        for range in old where !kept(range) {
+            start = min(start, range.location, range.location + lengthDelta)
+            end = max(end, NSMaxRange(range), NSMaxRange(range) + lengthDelta)
+        }
+        guard start <= end else { return nil }
+        let blockEnd = NSMaxRange(block)
+        start = max(block.location, min(start, blockEnd))
+        end = max(start, min(end, blockEnd))
         return NSRange(location: start, length: end - start)
     }
 
