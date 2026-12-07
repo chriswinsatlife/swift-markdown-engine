@@ -331,6 +331,7 @@ public struct ListStyle: Sendable {
     public var nestingIndentInEms: CGFloat
     public var bulletScale: CGFloat
     public var bulletFontName: String
+    public var bulletLeadingInEms: CGFloat?
     public var itemSpacingInEms: CGFloat
 
     public init(
@@ -343,6 +344,7 @@ public struct ListStyle: Sendable {
         nestingIndentInEms: CGFloat = 1.625,
         bulletScale: CGFloat = 1.5,
         bulletFontName: String = "ArialMT",
+        bulletLeadingInEms: CGFloat? = nil,
         itemSpacingInEms: CGFloat = 0.25
     ) {
         self.helpersEnabled = helpersEnabled
@@ -354,6 +356,7 @@ public struct ListStyle: Sendable {
         self.nestingIndentInEms = nestingIndentInEms
         self.bulletScale = bulletScale
         self.bulletFontName = bulletFontName
+        self.bulletLeadingInEms = bulletLeadingInEms
         self.itemSpacingInEms = itemSpacingInEms
     }
 
