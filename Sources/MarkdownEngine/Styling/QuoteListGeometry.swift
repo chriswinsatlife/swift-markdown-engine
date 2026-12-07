@@ -240,6 +240,25 @@ enum QuoteListGeometry {
                     tokenRange: NSRange(location: line.location, length: contentEnd - line.location))
     }
 
+    static func line(at location: Int, in ns: NSString, role: QuoteLineRole?) -> Line? {
+        let marked = line(at: location, in: ns)
+        guard let role, role.level > (marked?.level ?? 0), location < ns.length else { return marked }
+        if let marked {
+            return Line(line: marked.line, level: role.level, markerRange: marked.markerRange,
+                        contentRange: marked.contentRange, tokenRange: marked.tokenRange)
+        }
+        let lineRange = ns.lineRange(for: NSRange(location: location, length: 0))
+        var contentEnd = NSMaxRange(lineRange)
+        while contentEnd > lineRange.location {
+            let last = ns.character(at: contentEnd - 1)
+            guard last == 0x0A || last == 0x0D else { break }
+            contentEnd -= 1
+        }
+        let content = NSRange(location: lineRange.location, length: contentEnd - lineRange.location)
+        return Line(line: lineRange, level: role.level, markerRange: NSRange(location: lineRange.location, length: 0),
+                    contentRange: content, tokenRange: content)
+    }
+
     static func runStart(beforeLineAt location: Int, in ns: NSString) -> Int {
         var start = location
         var linesRead = 0

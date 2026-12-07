@@ -54,6 +54,8 @@ extension BlockParser {
 
         var listCodeRanges = tree.listFencedCodeRanges[...]
         var itemStarts = tree.listItemStarts[...]
+        var quoteHeadings = tree.quoteHeadings[...]
+        var quoteContinuations = tree.quoteContinuationLines[...]
         for child in tree.root.children {
             var node = tree.nodes[child]
             guard node.range.length > 0 else { continue }
@@ -103,6 +105,11 @@ extension BlockParser {
                     }
                     index = end + 1
                 }
+            } else if kind == .blockquote {
+                let range = span(first, last)
+                blocks.append(Block(kind: kind, range: range,
+                                    quoteLines: QuoteLineRoles.roles(in: range, headings: &quoteHeadings, continuations: &quoteContinuations,
+                                                                     offset: bodyStart, lines: lines, lineIndex: lineIndex(containing:), units: units)))
             } else {
                 blocks.append(Block(kind: kind, range: span(first, last)))
             }

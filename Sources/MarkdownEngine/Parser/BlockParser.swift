@@ -43,6 +43,7 @@ struct Block: Equatable {
     let kind: BlockKind
     let range: NSRange
     var itemStarts: [Int]? = nil
+    var quoteLines: [QuoteLineRole]? = nil
 }
 
 /// A resolved contiguous change between two buffer states, in UTF-16 units.
@@ -497,7 +498,8 @@ enum BlockParser {
 private extension Block {
     /// A copy with the range moved by `d` UTF-16 units.
     func shifted(by d: Int) -> Block {
-        Block(kind: kind, range: NSRange(location: range.location + d, length: range.length), itemStarts: itemStarts?.map { $0 + d })
+        Block(kind: kind, range: NSRange(location: range.location + d, length: range.length), itemStarts: itemStarts?.map { $0 + d },
+              quoteLines: quoteLines?.map { $0.shifted(by: d) })
     }
 }
 

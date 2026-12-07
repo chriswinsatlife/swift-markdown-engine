@@ -64,6 +64,11 @@ public enum MarkdownSyntaxKind: Equatable, Sendable {
     case inlineMath(String)
     case displayMath(String)
 
+    var isBlockQuote: Bool {
+        if case .blockQuote = self { return true }
+        return false
+    }
+
     public var isContainer: Bool {
         switch self {
         case .text, .code, .html, .inlineHTML, .softBreak, .hardBreak, .thematicBreak, .taskMarker, .footnoteReference, .inlineMath, .displayMath:
@@ -72,6 +77,17 @@ public enum MarkdownSyntaxKind: Equatable, Sendable {
             return true
         }
     }
+}
+
+struct QuoteHeadingRecord: Equatable, Sendable {
+    let range: NSRange
+    let level: Int
+    let depth: Int
+}
+
+struct QuoteContinuationRecord: Equatable, Sendable {
+    let lineStart: Int
+    let depth: Int
 }
 
 public struct MarkdownSyntaxNode: Equatable, Sendable {
@@ -86,6 +102,8 @@ public struct MarkdownSyntaxTree: Sendable {
     public let length: Int
     var listFencedCodeRanges: [NSRange] = []
     var listItemStarts: [Int] = []
+    var quoteHeadings: [QuoteHeadingRecord] = []
+    var quoteContinuationLines: [QuoteContinuationRecord] = []
 
     public var root: MarkdownSyntaxNode { nodes[0] }
 
@@ -138,11 +156,22 @@ public struct MarkdownSyntaxTree: Sendable {
         var skippedTags: [UInt32] = []
         var listFencedCodeRanges: [NSRange] = []
         var listItemStarts: [Int] = []
+        var quoteHeadings: [QuoteHeadingRecord] = []
+        var quoteContinuationLines: [QuoteContinuationRecord] = []
+        var topLevelIsBlockQuote = false
         var index = 0
         while index < records.count {
             let record = records[index]
             index += 1
             if skippedDepth > 0 || (stack.count > maximumDepth && record.record_type != 2) {
+                let quoteDepth = skippedBlockQuoteDepth + (topLevelIsBlockQuote ? 1 : 0)
+                if quoteDepth > 0, record.record_type == 1, record.tag == 2 {
+                    quoteHeadings.append(QuoteHeadingRecord(range: utf16Range(record), level: Int(record.first_value), depth: quoteDepth))
+                } else if quoteDepth > 0, record.record_type == 7 || record.record_type == 8,
+                          let lineStart = lineStartAfterBreak(at: utf16Range(record).location, units: units),
+                          quoteMarkerCount(lineAt: lineStart, units: units) < quoteDepth {
+                    quoteContinuationLines.append(QuoteContinuationRecord(lineStart: lineStart, depth: quoteDepth))
+                }
                 if record.record_type == 1 {
                     if skippedBlockQuoteDepth == 0, case .list = nodes[stack[stack.count - 1]].kind {
                         if record.tag == 4, record.first_value != 0 {
@@ -190,6 +219,7 @@ public struct MarkdownSyntaxTree: Sendable {
                     }
                 }
                 let created = append(kind)
+                if stack.count == 1 { topLevelIsBlockQuote = kind.isBlockQuote }
                 if case .item = kind { nodes[created].range = itemRangeStartingAtMarker(range, units: units) }
                 stack.append(created)
             case 2:
@@ -211,7 +241,33 @@ public struct MarkdownSyntaxTree: Sendable {
         var tree = MarkdownSyntaxTree(nodes: nodes, length: length)
         tree.listFencedCodeRanges = listFencedCodeRanges
         tree.listItemStarts = listItemStarts
+        tree.quoteHeadings = quoteHeadings
+        tree.quoteContinuationLines = quoteContinuationLines
         return tree
+    }
+
+    private static func lineStartAfterBreak(at location: Int, units: UnsafeBufferPointer<UInt16>) -> Int? {
+        var index = location
+        while index < units.count, !UTF16Lines.isLineTerminator(units[index]) { index += 1 }
+        guard index < units.count else { return nil }
+        index += units[index] == 0x0D && index + 1 < units.count && units[index + 1] == 0x0A ? 2 : 1
+        return index < units.count ? index : nil
+    }
+
+    static func quoteMarkerCount(lineAt start: Int, units: UnsafeBufferPointer<UInt16>) -> Int {
+        var index = start
+        var indent = 0
+        while index < units.count, indent < 3, units[index] == 0x20 || units[index] == 0x09 {
+            index += 1
+            indent += 1
+        }
+        var level = 0
+        while index < units.count, units[index] == 0x3E {
+            level += 1
+            index += 1
+            if index < units.count, units[index] == 0x20 || units[index] == 0x09 { index += 1 }
+        }
+        return level
     }
 
     private static func itemRangeStartingAtMarker(_ range: NSRange, units: UnsafeBufferPointer<UInt16>) -> NSRange {

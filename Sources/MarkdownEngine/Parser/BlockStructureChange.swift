@@ -13,7 +13,8 @@ enum BlockStructureChange {
             let new = current[current.count - 1 - suffix]
             guard old.kind == new.kind, old.range.length == new.range.length,
                   old.range.location + lengthDelta == new.range.location,
-                  shiftedItemStartsEqual(old.itemStarts, new.itemStarts, lengthDelta: lengthDelta) else { break }
+                  shiftedItemStartsEqual(old.itemStarts, new.itemStarts, lengthDelta: lengthDelta),
+                  QuoteLineRoles.shiftedEqual(old.quoteLines, new.quoteLines, lengthDelta: lengthDelta) else { break }
             suffix += 1
         }
         let previousMiddle = prefix ..< previous.count - suffix
@@ -23,7 +24,9 @@ enum BlockStructureChange {
             let new = current[prefix]
             if old.kind == new.kind, old.range.location == new.range.location,
                old.range.length + lengthDelta == new.range.length {
-                guard let oldStarts = old.itemStarts, let newStarts = new.itemStarts else { return nil }
+                let quoteRange = old.quoteLines == nil && new.quoteLines == nil ? nil
+                    : QuoteLineRoles.changedRange(from: old.quoteLines, to: new.quoteLines, lengthDelta: lengthDelta, block: new.range)
+                guard let oldStarts = old.itemStarts, let newStarts = new.itemStarts else { return quoteRange }
                 return changedItemRange(from: oldStarts, to: newStarts, lengthDelta: lengthDelta, block: new.range)
             }
         }
