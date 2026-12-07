@@ -64,7 +64,7 @@ enum QuoteListGeometry {
             owners > 0 ? .continuation(ownerDepth: owners - 1, whitespace: whitespace) : .plain
         }
 
-        mutating func advance(_ quote: Line, in ns: NSString) -> Step {
+        mutating func advance(_ quote: Line, in ns: NSString, paragraphContinuation: Bool = false) -> Step {
             lineIsCode = false
             lineIsFence = false
             codeContainerColumn = 0
@@ -89,6 +89,7 @@ enum QuoteListGeometry {
                 index += 1
             }
             let whitespace = NSRange(location: content.location, length: index - content.location)
+            if paragraphContinuation, index < end { fence = nil }
             if let open = fence {
                 if index == end {
                     closeLine(blank: true, paragraph: false)
@@ -119,7 +120,7 @@ enum QuoteListGeometry {
                 while let last = contentColumns.last, last > column { contentColumns.removeLast() }
             }
             let containerColumn = contentColumns.last(where: { $0 <= column }) ?? 0
-            let blockStart = column - containerColumn < 4
+            let blockStart = !paragraphContinuation && column - containerColumn < 4
             if blockStart, let opening = Self.fenceRun(at: index, end: end, in: ns),
                opening.marker == 0x7E || opening.infoHasNoBacktick {
                 while let last = contentColumns.last, last > column { contentColumns.removeLast() }
@@ -160,7 +161,7 @@ enum QuoteListGeometry {
                              markerGroup: NSRange(location: index, length: contentStart - index),
                              ordered: ordered, followsListLine: followsListLine)
             }
-            closeLine(blank: false, paragraph: blockStart || paragraphOpen)
+            closeLine(blank: false, paragraph: blockStart || paragraphOpen || paragraphContinuation)
             guard !contentColumns.isEmpty else { return .plain }
             return .continuation(ownerDepth: contentColumns.count - 1, whitespace: whitespace)
         }

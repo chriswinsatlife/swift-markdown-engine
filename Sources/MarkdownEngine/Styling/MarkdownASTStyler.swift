@@ -1007,9 +1007,9 @@ enum MarkdownASTStyler {
     }
 
     private static func advanceQuotedList(_ tracker: inout QuoteListGeometry.Tracker, owners: inout [QuotedListOwner],
-                                          quote: QuoteListGeometry.Line, styled: Bool, ctx: Ctx)
+                                          quote: QuoteListGeometry.Line, lazy: Bool, styled: Bool, ctx: Ctx)
         -> (paragraph: NSMutableParagraphStyle?, item: QuotedListItem?, ownerContentX: CGFloat?) {
-        let step = tracker.advance(quote, in: ctx.ns)
+        let step = tracker.advance(quote, in: ctx.ns, paragraphContinuation: lazy)
         switch step {
         case .blank, .plain:
             owners.removeSubrange(min(owners.count, tracker.contentColumns.count)...)
@@ -1115,7 +1115,7 @@ enum MarkdownASTStyler {
             guard let quote = QuoteListGeometry.line(at: line.location, in: ctx.ns, role: role) else { continue }
             let styled = line.location >= range.location && ctx.inScope(line)
             let enteringState = tracker.signature
-            let listed = advanceQuotedList(&tracker, owners: &owners, quote: quote, styled: styled, ctx: ctx)
+            let listed = advanceQuotedList(&tracker, owners: &owners, quote: quote, lazy: role?.kind == .continuation, styled: styled, ctx: ctx)
             guard styled else { continue }
             let markerRange = quote.markerRange
             let contentRange = quote.contentRange
