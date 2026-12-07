@@ -29,6 +29,10 @@ MarkdownEngine is the editor inside **[Nodes](https://nodes-web.com)**, a macOS 
 
 We share what we are building day to day on Instagram. If the engine is useful to you, telling someone about it is all we would ask for.
 
+## macOS Hot Reload
+
+Use the [macOS hot-reload development mode](development/hot_reload/README.md) for Swift edits in the demo app and engine.
+
 ## Features
 
 - **Live Markdown styling** — bold, italic, headings, lists, blockquotes, GFM tables, code, links, task checkboxes, horizontal rules

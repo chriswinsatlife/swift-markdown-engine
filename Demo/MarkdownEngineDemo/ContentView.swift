@@ -20,6 +20,9 @@ import MarkdownEngineLatex
 #endif
 
 struct ContentView: View {
+#if HOT_RELOAD
+    @State private var hotReloadRevision = 0
+#endif
     @State private var text: String = sampleMarkdown
 
     // Engine modes, flipped live from the toolbar.
@@ -51,6 +54,9 @@ struct ContentView: View {
     @State private var headerExpanded = true
 
     var body: some View {
+#if HOT_RELOAD
+        let _ = hotReloadRevision
+#endif
         NativeTextViewWrapper(
             text: $text,
             configuration: configuration,
@@ -75,6 +81,11 @@ struct ContentView: View {
             headerCollapsedHeight: 40,
             headerExpanded: headerExpanded
         )
+#if HOT_RELOAD
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("DevelopmentHotReloadDidReload"))) { _ in
+            hotReloadRevision += 1
+        }
+#endif
         .overlay(alignment: .topLeading) { completionPicker }
         // `readingWidth` is applied when the underlying NSView is built, so
         // flipping the reading column recreates the editor via `.id`. The
