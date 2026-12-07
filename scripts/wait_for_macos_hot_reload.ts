@@ -48,12 +48,12 @@ const parseEvent = (line: string): CompilationEvent | null => {
   } catch { return null }
 }
 
-const eventsSinceWrite = () => readLines(eventLog)
+const compilationEvents = () => readLines(eventLog)
   .map(parseEvent)
-  .filter((event): event is CompilationEvent => event !== null && event.time >= writtenAfter)
+  .filter((event): event is CompilationEvent => event !== null)
 
 const outcomeOf = (events: CompilationEvent[], fileName: string) => {
-  const terminal = events.filter(event => event.file === fileName && (event.event === 'reloaded' || event.event === 'failed'))
+  const terminal = events.filter(event => event.time >= writtenAfter && event.file === fileName && (event.event === 'reloaded' || event.event === 'failed'))
   return terminal.at(-1) ?? null
 }
 
@@ -64,19 +64,41 @@ const compilerErrorsFor = (fileName: string) => {
   return lines.slice(failureStart).filter(line => /:\d+:\d+: error: /.test(line) && line.includes(fileName)).slice(0, 20)
 }
 
+const replacementFor = (events: CompilationEvent[], outcome: CompilationEvent) => {
+  const attemptIndex = events.slice(0, events.indexOf(outcome) + 1)
+    .filter(event => event.event === 'compiling').length - 1
+  const lines = readLines(consoleLog)
+  const starts = lines.flatMap((line, index) => {
+    const fileName = line.match(/\[([^\]]+)\] Recompiling/)?.[1]
+    return fileName === undefined ? [] : [{ fileName, index }]
+  })
+  const start = starts[attemptIndex]
+  if (!start || start.fileName !== outcome.file) return null
+  const completion = lines.slice(start.index, starts[attemptIndex + 1]?.index)
+    .findLast(line => line.includes('Hot reload complete'))
+  const replacements = completion?.match(/Rebound (\d+) symbols, classes \[([^\]]*)\]/)
+  if (!completion || !replacements) return null
+  return {
+    applied: Number(replacements[1]) > 0 || replacements[2]?.trim() !== '',
+    console: completion,
+  }
+}
+
 const startedAt = Date.now()
 const pending = new Map(files.map(file => [file, path.basename(file)]))
 const results = []
 
 while (pending.size > 0 && Date.now() - startedAt < timeoutMilliseconds) {
-  const events = eventsSinceWrite()
+  const events = compilationEvents()
   for (const [file, fileName] of pending) {
     const outcome = outcomeOf(events, fileName)
     if (!outcome) continue
+    const replacement = outcome.event === 'reloaded' ? replacementFor(events, outcome) : null
+    if (outcome.event === 'reloaded' && !replacement) continue
     pending.delete(file)
     const secondsAfterWrite = Math.round((outcome.time - writtenAfter) * 1000) / 1000
     if (outcome.event === 'reloaded') {
-      results.push({ result: 'reloaded', file, secondsAfterWrite, milliseconds: outcome.milliseconds })
+      results.push({ result: replacement?.applied ? 'reloaded' : 'unapplied', file, secondsAfterWrite, milliseconds: outcome.milliseconds, replacement: replacement?.console })
     } else {
       results.push({ result: 'failed', file, secondsAfterWrite, errors: compilerErrorsFor(fileName) })
     }
@@ -89,11 +111,11 @@ for (const [file, fileName] of pending) {
   results.push({
     result: 'timeout',
     file,
-    hint: 'No reload or compile failure was logged for this file. Confirm the hot reload session is running (macos_hot_reload.sh launch), that the file is compiled into the development app or a linked package, and read the console log for InjectionLite messages.',
+    hint: 'No compilation failure or confirmed symbol or class replacement was found for this file. Confirm the hot reload session is running (macos_hot_reload.sh launch), that the file is compiled into the development app or a linked package, and read the console log for InjectionLite messages.',
     consoleLog,
     recentConsoleLines: mentions,
   })
 }
 
 for (const result of results) console.log(JSON.stringify(result))
-process.exit(results.some(result => result.result === 'failed') ? 1 : results.some(result => result.result === 'timeout') ? 2 : 0)
+process.exit(results.some(result => result.result === 'failed') ? 1 : results.some(result => result.result === 'timeout' || result.result === 'unapplied') ? 2 : 0)
