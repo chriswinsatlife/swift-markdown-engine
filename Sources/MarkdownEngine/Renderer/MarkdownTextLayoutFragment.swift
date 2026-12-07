@@ -958,7 +958,8 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             let lineCenterY = pos.baselineY - (font.ascender + font.descender) / 2
             let bulletBaselineY = lineCenterY + (shape.ascender + shape.descender) / 2
             context.saveGState()
-            context.translateBy(x: pos.x + (column - shape.advance) / 2, y: bulletBaselineY)
+            let bulletX = configuration.lists.bulletLeadingInEms.map { pos.x + font.pointSize * $0 - shape.path.boundingBoxOfPath.minX } ?? pos.x + (column - shape.advance) / 2
+            context.translateBy(x: bulletX, y: bulletBaselineY)
             context.scaleBy(x: 1, y: -1)
             context.addPath(shape.path)
             markerColor.setFill()
