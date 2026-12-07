@@ -4,6 +4,8 @@ import InjectionLite
 
 @_cdecl("development_hot_reload_start")
 public func developmentHotReloadStart() {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    setvbuf(stderr, nil, _IONBF, 0)
     DispatchQueue.main.async {
         HotReloadEventLog.shared.start()
     }
