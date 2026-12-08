@@ -850,7 +850,7 @@ enum MarkdownASTStyler {
             let headingParagraph = ctx.ns.paragraphRange(for: range)
             headingPara.paragraphSpacingBefore = headingParagraph.location == 0 ? 0
                 : max(0, ctx.baseFont.pointSize * ctx.config.headings.spacingAboveInBodyEms(for: level) - ctx.baseParagraphSpacing)
-            headingPara.paragraphSpacing = ctx.baseParagraphSpacing
+            headingPara.paragraphSpacing = ctx.baseFont.pointSize
             attrs.append((headingParagraph, [.paragraphStyle: headingPara]))
             attrs.append((range, [.font: headingFont]))
             for marker in markers {
@@ -1073,7 +1073,7 @@ enum MarkdownASTStyler {
         let headingBase = NSFont.named(ctx.fontName, size: ctx.baseFont.pointSize * multiplier)
             ?? .systemFont(ofSize: ctx.baseFont.pointSize * multiplier)
         let headingFont = adding(.bold, to: headingBase)
-        return (headingFont, ceil(headingFont.ascender - headingFont.descender + headingFont.leading) + 1)
+        return (headingFont, ceil(headingFont.pointSize * 1.15))
     }
 
     private static func inlineStart(_ node: InlineNode) -> Int {
