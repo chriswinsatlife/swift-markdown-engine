@@ -28,6 +28,14 @@ private struct InvertingHighlight: MarkdownExtension {
 @Suite("Caret color follows the span's ink")
 struct CaretColorTests {
 
+    private let window: NSWindow = {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 600, height: 400),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }()
+
     private func makeEditor(
         _ text: String,
         extensions: [any MarkdownExtension],
@@ -44,6 +52,8 @@ struct CaretColorTests {
         tv.isEditable = true
         tv.delegate = coordinator
         coordinator.textView = tv
+        window.contentView = tv
+        window.makeFirstResponder(tv)
         coordinator.rebuildTextStorageAndStyle(tv, from: text)
         coordinator.lastSyncedText = text
         coordinator.lastComputedStorage = text

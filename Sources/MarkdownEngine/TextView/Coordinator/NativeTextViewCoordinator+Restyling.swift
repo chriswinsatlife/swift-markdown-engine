@@ -571,6 +571,11 @@ extension NativeTextViewCoordinator {
         var candidates = tokenRestyleParagraphs(in: nsText, tokens: documentTokens, currentActiveTokenIndices: activeTokenIndices, previousActiveTokenIndices: previous)
         candidates.append(nsText.paragraphRange(for: NSRange(location: min(selection.location, nsText.length), length: 0)))
         restyleTextView(textView, paragraphCandidates: candidates, tokens: documentTokens, classified: parsed.classified, blocks: parsed.blocks)
+        let caretInk = caretColor(at: selection.location, tokens: documentTokens, active: activeTokenIndices)
+        if caretInk != resolvedCaretColor {
+            resolvedCaretColor = caretInk
+            textView.insertionPointColor = caretInk
+        }
         previousActiveTokenIndices = activeTokenIndices
     }
 }
