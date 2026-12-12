@@ -259,7 +259,7 @@ extension NativeTextViewCoordinator {
         pendingPreEditActiveTokenIndices = nil
 
         activeTokenIndices = PerfTrace.measure("activeTok") {
-            activeTokenIndices(parsed: parsed, selection: safeSelRange, in: fullText, suppressed: !tv.isEditable)
+            activeTokenIndices(parsed: parsed, selection: safeSelRange, in: fullText, suppressed: isStylingSuppressed(tv))
         }
         filterImageEmbedActiveTokens(parsed: parsed, text: fullText, selectionLocation: safeSelRange.location)
         updateAutocorrectSettings(
@@ -460,7 +460,7 @@ extension NativeTextViewCoordinator {
 
         let prevActive = activeTokenIndices
         PerfTrace.measure("selActive") {
-            activeTokenIndices = activeTokenIndices(parsed: parsed, selection: selRange, in: nsText, suppressed: !tv.isEditable)
+            activeTokenIndices = activeTokenIndices(parsed: parsed, selection: selRange, in: nsText, suppressed: isStylingSuppressed(tv))
             filterImageEmbedActiveTokens(parsed: parsed, text: nsText, selectionLocation: selRange.location)
         }
 
@@ -942,7 +942,7 @@ extension NativeTextViewCoordinator {
             parsed: parsed,
             selection: textView.selectedRange(),
             in: preNS,
-            suppressed: !textView.isEditable
+            suppressed: isStylingSuppressed(textView)
         )
 
         defer { PerfTrace.checkpoint("shouldOut") }

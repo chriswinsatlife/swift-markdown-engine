@@ -121,14 +121,14 @@ extension NativeTextViewCoordinator {
             cachedCodeBlockTokens = parsed.codeBlockTokensWithIndices
             lastCodeSelKey = nil
             let tokens = parsed.tokens
-            // Hide caret from styling when read-only, else clicks reveal raw token syntax.
             let styledSelection = restoredSelection ?? textView.selectedRange()
-            let caretLocation = textView.isEditable ? styledSelection.location : -1
+            let stylingSuppressed = isStylingSuppressed(textView)
+            let caretLocation = stylingSuppressed ? -1 : styledSelection.location
             activeTokenIndices = activeTokenIndices(
                 parsed: parsed,
                 selection: styledSelection,
                 in: nsDisplay,
-                suppressed: !textView.isEditable
+                suppressed: isStylingSuppressed(textView)
             )
 
             let ranges = MarkdownStyler.styleAttributes(
@@ -139,7 +139,7 @@ extension NativeTextViewCoordinator {
                 caretLocation: caretLocation,
                 // Selection-revealed syntax (task checkboxes) needs the full
                 // range, not just the caret; read-only suppresses it like the caret.
-                selection: textView.isEditable ? styledSelection : nil,
+                selection: stylingSuppressed ? nil : styledSelection,
                 activeTokenIndices: activeTokenIndices,
                 // FIX: apply .wikiLinkID attributes on load/node-switch too. Without this the uuid
                 // survived only in the range-keyed wikiLinkMetadata; once a later writeback shifted a
@@ -251,11 +251,11 @@ extension NativeTextViewCoordinator {
             paragraphCandidates: paragraphCandidates,
             baseFont: baseFont,
             paragraphStyle: paragraphStyle,
-            caretLocation: textView.isEditable ? textView.selectedRange().location : -1,
+            caretLocation: isStylingSuppressed(textView) ? -1 : textView.selectedRange().location,
             // Selection-revealed task syntax: this is the per-keystroke /
             // selection-change restyle path, so the styler needs the full
             // selected range here too (read-only suppresses it like the caret).
-            selection: textView.isEditable ? textView.selectedRange() : nil,
+            selection: isStylingSuppressed(textView) ? nil : textView.selectedRange(),
             activeTokenIndices: activeTokenIndices,
             wikiLinkIDProvider: { [weak self] range in
                 self?.wikiLinkID(for: range)
@@ -447,7 +447,7 @@ extension NativeTextViewCoordinator {
             parsed: parsed,
             selection: textView.selectedRange(),
             in: nsText,
-            suppressed: !textView.isEditable
+            suppressed: isStylingSuppressed(textView)
         )
         restyleTextView(textView, paragraphCandidates: paragraphs, tokens: tokens,
                         classified: parsed.classified, blocks: parsed.blocks)
@@ -477,7 +477,7 @@ extension NativeTextViewCoordinator {
             parsed: parsed,
             selection: textView.selectedRange(),
             in: nsText,
-            suppressed: !textView.isEditable
+            suppressed: isStylingSuppressed(textView)
         )
         return restyleTextView(
             textView,
@@ -544,6 +544,34 @@ extension NativeTextViewCoordinator {
         }
         textView.window?.makeFirstResponder(textView)
         textView.setSelectedRange(clampedCaret)
+    }
+
+    func isStylingSuppressed(_ textView: NSTextView) -> Bool {
+        !textView.isEditable || textView.window?.firstResponder !== textView
+    }
+
+    func restyleForFocusChange(_ textView: NSTextView, focused: Bool) {
+        DispatchQueue.main.async { [weak self, weak textView] in
+            guard let self, let textView, self.isStylingSuppressed(textView) != focused else { return }
+            self.restyleActiveTokensAtSelection(textView)
+        }
+    }
+
+    private func restyleActiveTokensAtSelection(_ textView: NSTextView) {
+        guard !configuration.rawSourceMode, !isRebuildingDocument else { return }
+        let documentText = textView.string
+        let nsText = documentText as NSString
+        guard nsText.length > 0 else { return }
+        let parsed = parsedDocument(for: documentText)
+        let selection = textView.selectedRange()
+        let documentTokens = parsed.tokens
+        let previous = activeTokenIndices
+        activeTokenIndices = activeTokenIndices(parsed: parsed, selection: selection, in: nsText, suppressed: isStylingSuppressed(textView))
+        filterImageEmbedActiveTokens(parsed: parsed, text: nsText, selectionLocation: selection.location)
+        var candidates = tokenRestyleParagraphs(in: nsText, tokens: documentTokens, currentActiveTokenIndices: activeTokenIndices, previousActiveTokenIndices: previous)
+        candidates.append(nsText.paragraphRange(for: NSRange(location: min(selection.location, nsText.length), length: 0)))
+        restyleTextView(textView, paragraphCandidates: candidates, tokens: documentTokens, classified: parsed.classified, blocks: parsed.blocks)
+        previousActiveTokenIndices = activeTokenIndices
     }
 }
 #endif

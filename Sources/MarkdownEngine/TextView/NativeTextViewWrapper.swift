@@ -390,8 +390,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         context.coordinator.onDirectiveCompletion = onDirectiveCompletion
         context.coordinator.onCodeBlockSelectionChange = onCodeBlockSelectionChange
         context.coordinator.isFocused = isFocused
-        textView.onFocusChange = { [weak coordinator = context.coordinator] focused in
+        textView.onFocusChange = { [weak coordinator = context.coordinator, weak textView] focused in
             coordinator?.reportFocusChange(focused)
+            if let textView { coordinator?.restyleForFocusChange(textView, focused: focused) }
         }
         textView.requestedFocus = isFocused?.wrappedValue
 
