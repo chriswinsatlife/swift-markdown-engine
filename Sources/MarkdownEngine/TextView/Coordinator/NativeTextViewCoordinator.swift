@@ -403,6 +403,7 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
         super.init()
         // Init + didSet share this helper so the observer tracks whichever service is current.
         subscribeToAppearanceNotification()
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAutoLinkRefinement(_:)), name: MarkdownASTStyler.autoLinkMatchesDidRefine, object: nil)
     }
 
     /// (Re)register the syntax-highlighter appearance observer; idempotent and unsubscribes on nil.

@@ -698,7 +698,9 @@ public struct DetectedLinkTypes: OptionSet, Hashable, Sendable {
     public static let webAddressesAndEmailAddresses = DetectedLinkTypes(rawValue: 1 << 0)
     public static let phoneNumbers = DetectedLinkTypes(rawValue: 1 << 1)
     public static let postalAddresses = DetectedLinkTypes(rawValue: 1 << 2)
-    public static let all: DetectedLinkTypes = [.webAddressesAndEmailAddresses, .phoneNumbers, .postalAddresses]
+    public static let flightNumbers = DetectedLinkTypes(rawValue: 1 << 3)
+    public static let shipmentTrackingNumbers = DetectedLinkTypes(rawValue: 1 << 4)
+    public static let all: DetectedLinkTypes = [.webAddressesAndEmailAddresses, .phoneNumbers, .postalAddresses, .flightNumbers, .shipmentTrackingNumbers]
 
     var checkingTypes: NSTextCheckingResult.CheckingType {
         var types: NSTextCheckingResult.CheckingType = []

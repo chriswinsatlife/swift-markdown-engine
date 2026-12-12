@@ -61,6 +61,17 @@ public final class NativeTextViewCoordinator: NSObject, UITextViewDelegate, UIGe
 
     init(parent: NativeTextViewWrapper) {
         self.parent = parent
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAutoLinkRefinement(_:)), name: MarkdownASTStyler.autoLinkMatchesDidRefine, object: nil)
+    }
+
+    @objc func handleAutoLinkRefinement(_ notification: Notification) {
+        guard let textView = host?.textView, !configuration.rawSourceMode, !isRebuildingDocument,
+              let paragraph = notification.userInfo?[MarkdownASTStyler.refinedParagraphUserInfoKey] as? String else { return }
+        let paragraphs = MarkdownASTStyler.ranges(ofParagraph: paragraph, in: textView.string as NSString)
+        guard !paragraphs.isEmpty else { return }
+        restyleParagraphs(paragraphs, in: textView)
+        textView.invalidateIntrinsicContentSize()
     }
 
     func apply(parent: NativeTextViewWrapper, to textView: NativeTextView, forceRebuild: Bool) {

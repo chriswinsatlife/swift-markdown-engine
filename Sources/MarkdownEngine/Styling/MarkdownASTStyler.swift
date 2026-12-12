@@ -663,9 +663,9 @@ enum MarkdownASTStyler {
 
     private static func styleAutoLinks(ctx: Ctx, codeRanges: [NSRange], linkRanges: [NSRange], into attrs: inout [StyledRange]) {
         let types = ctx.config.link.detectedLinkTypes
-        guard let detector = autoLinkDetector(for: types) else { return }
+        guard !types.isEmpty else { return }
         for scan in ctx.scanRanges {
-            for (range, url) in autoLinkMatches(in: ctx, scan: scan, types: types, detector: detector)
+            for (range, url) in autoLinkMatches(in: ctx, scan: scan, types: types)
             where !isInCode(range, codeRanges) && !isInCode(range, linkRanges) {
                 attrs.append((range, [
                     .link: url,
@@ -681,10 +681,11 @@ enum MarkdownASTStyler {
     private static var autoLinkDetectors: [DetectedLinkTypes: NSDataDetector] = [:]
 
     static func autoLinkDetector(for types: DetectedLinkTypes) -> NSDataDetector? {
-        guard !types.isEmpty else { return nil }
+        let checkingTypes = types.checkingTypes
+        guard !checkingTypes.isEmpty else { return nil }
         return autoLinkDetectorLock.withLock {
             if let detector = autoLinkDetectors[types] { return detector }
-            let detector = try? NSDataDetector(types: types.checkingTypes.rawValue)
+            let detector = try? NSDataDetector(types: checkingTypes.rawValue)
             autoLinkDetectors[types] = detector
             return detector
         }
@@ -719,6 +720,12 @@ enum MarkdownASTStyler {
         return components.url
     }
 
+    static func flightStatusURL(airlineCode: String, flightNumber: Int) -> URL? {
+        let airline = airlineCode.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.uppercased()
+        guard !airline.isEmpty, flightNumber > 0 else { return nil }
+        return URL(string: "https://www.flightaware.com/live/flight/\(airline)\(flightNumber)")
+    }
+
     private final class AutoLinkMatches {
         let matches: [(range: NSRange, url: URL)]
         init(_ matches: [(range: NSRange, url: URL)]) { self.matches = matches }
@@ -743,8 +750,9 @@ enum MarkdownASTStyler {
 
     private static var autoLinkPreparation: AutoLinkPreparation?
 
-    static func detectAutoLinks(in text: String, range: NSRange, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+    static func detectAutoLinks(in text: String, range: NSRange, types: DetectedLinkTypes) -> [(range: NSRange, url: URL)] {
         let ns = text as NSString
+        guard let detector = autoLinkDetector(for: types) else { return [] }
         var found: [(range: NSRange, url: URL)] = []
         detector.enumerateMatches(in: text, range: range) { match, _, _ in
             guard let match, let url = detectedLinkURL(for: match, in: ns) else { return }
@@ -753,16 +761,106 @@ enum MarkdownASTStyler {
         return found
     }
 
-    private static func cachedAutoLinkMatches(forParagraphText paragraph: NSString, types: DetectedLinkTypes, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
-        let key = "\(types.rawValue)|\(paragraph)" as NSString
+    static let autoLinkMatchesDidRefine = Notification.Name("MarkdownEngine.autoLinkMatchesDidRefine")
+    static let refinedParagraphUserInfoKey = "paragraph"
+
+    static func ranges(ofParagraph paragraph: String, in text: NSString) -> [NSRange] {
+        guard !paragraph.isEmpty else { return [] }
+        var found: [NSRange] = []
+        var searchRange = NSRange(location: 0, length: text.length)
+        while searchRange.length > 0 {
+            let match = text.range(of: paragraph, options: .literal, range: searchRange)
+            guard match.location != NSNotFound else { break }
+            found.append(match)
+            searchRange = NSRange(location: NSMaxRange(match), length: text.length - NSMaxRange(match))
+        }
+        return found
+    }
+
+    private static let refinedAutoLinkCache: NSCache<NSString, AutoLinkMatches> = {
+        let cache = NSCache<NSString, AutoLinkMatches>()
+        cache.countLimit = 4096
+        return cache
+    }()
+
+    private struct AutoLinkRefinementRequest: Sendable {
+        let paragraph: String
+        let types: DetectedLinkTypes
+    }
+
+    private static let autoLinkRefinementLock = NSLock()
+    private static var autoLinkRefinementsPending: Set<String> = []
+
+    private static let autoLinkRefinementRequests: AsyncStream<AutoLinkRefinementRequest>.Continuation = {
+        let (stream, continuation) = AsyncStream.makeStream(of: AutoLinkRefinementRequest.self)
+        Task.detached(priority: .utility) {
+            for await request in stream {
+                await refineAutoLinkMatches(forParagraphText: request.paragraph, types: request.types)
+            }
+        }
+        return continuation
+    }()
+
+    private static func autoLinkCacheKey(_ paragraph: String, _ types: DetectedLinkTypes) -> NSString {
+        "\(types.rawValue)|\(paragraph)" as NSString
+    }
+
+    private static func providesRefinedAutoLinks(_ types: DetectedLinkTypes) -> Bool {
+        #if canImport(DataDetection)
+        if #available(macOS 26.0, iOS 26.0, *) {
+            return !types.intersection([.flightNumbers, .shipmentTrackingNumbers]).isEmpty
+        }
+        #endif
+        return false
+    }
+
+    private static func provisionalAutoLinkMatches(forParagraphText paragraph: String, types: DetectedLinkTypes) -> [(range: NSRange, url: URL)] {
+        let key = autoLinkCacheKey(paragraph, types)
         if let cached = autoLinkCache.object(forKey: key) { return cached.matches }
-        let matches = detectAutoLinks(in: paragraph as String, range: NSRange(location: 0, length: paragraph.length), detector: detector)
+        let matches = detectAutoLinks(in: paragraph, range: NSRange(location: 0, length: (paragraph as NSString).length), types: types)
         autoLinkCache.setObject(AutoLinkMatches(matches), forKey: key)
         return matches
     }
 
+    private static func cachedAutoLinkMatches(forParagraphText paragraph: NSString, types: DetectedLinkTypes) -> [(range: NSRange, url: URL)] {
+        let text = paragraph as String
+        let key = autoLinkCacheKey(text, types)
+        if let refined = refinedAutoLinkCache.object(forKey: key) { return refined.matches }
+        let matches = provisionalAutoLinkMatches(forParagraphText: text, types: types)
+        if providesRefinedAutoLinks(types) {
+            let isNew = autoLinkRefinementLock.withLock { autoLinkRefinementsPending.insert(key as String).inserted }
+            if isNew { autoLinkRefinementRequests.yield(AutoLinkRefinementRequest(paragraph: text, types: types)) }
+        }
+        return matches
+    }
+
+    @discardableResult
+    static func refineAutoLinkMatches(forParagraphText paragraph: String, types: DetectedLinkTypes) async -> [(range: NSRange, url: URL)] {
+        let key = autoLinkCacheKey(paragraph, types)
+        defer { _ = autoLinkRefinementLock.withLock { autoLinkRefinementsPending.remove(key as String) } }
+        if let refined = refinedAutoLinkCache.object(forKey: key) { return refined.matches }
+        let provisional = provisionalAutoLinkMatches(forParagraphText: paragraph, types: types)
+        guard providesRefinedAutoLinks(types) else { return provisional }
+        var added: [(range: NSRange, url: URL)] = []
+        #if canImport(DataDetection)
+        if #available(macOS 26.0, iOS 26.0, *) {
+            added = await SystemDataDetection.matches(in: paragraph, types: types).filter { candidate in
+                !provisional.contains { NSIntersectionRange($0.range, candidate.range).length > 0 }
+            }
+        }
+        #endif
+        let refined = (provisional + added).sorted { $0.range.location < $1.range.location }
+        refinedAutoLinkCache.setObject(AutoLinkMatches(refined), forKey: key)
+        if !added.isEmpty {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: autoLinkMatchesDidRefine, object: nil, userInfo: [refinedParagraphUserInfoKey: paragraph])
+            }
+        }
+        return refined
+    }
+
     static func prepareAutoLinkMatches(in text: String, types: DetectedLinkTypes) {
-        guard let detector = autoLinkDetector(for: types) else { return }
+        guard !types.isEmpty else { return }
         autoLinkPreparation?.cancel()
         let document = NSString(string: text)
         let preparation = AutoLinkPreparation()
@@ -772,19 +870,19 @@ enum MarkdownASTStyler {
             while location < document.length, !preparation.isCancelled {
                 let paragraph = document.paragraphRange(for: NSRange(location: location, length: 0))
                 if paragraph.length <= autoLinkCacheMaximumScanLength {
-                    _ = cachedAutoLinkMatches(forParagraphText: document.substring(with: paragraph) as NSString, types: types, detector: detector)
+                    _ = cachedAutoLinkMatches(forParagraphText: document.substring(with: paragraph) as NSString, types: types)
                 }
                 location = NSMaxRange(paragraph)
             }
         }
     }
 
-    private static func autoLinkMatches(in ctx: Ctx, scan: NSRange, types: DetectedLinkTypes, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+    private static func autoLinkMatches(in ctx: Ctx, scan: NSRange, types: DetectedLinkTypes) -> [(range: NSRange, url: URL)] {
         guard scan.length > 0, scan.length <= autoLinkCacheMaximumScanLength else {
-            return detectAutoLinks(in: ctx.text, range: scan, detector: detector)
+            return detectAutoLinks(in: ctx.text, range: scan, types: types)
         }
         let paragraph = ctx.ns.substring(with: scan) as NSString
-        let relative = cachedAutoLinkMatches(forParagraphText: paragraph, types: types, detector: detector)
+        let relative = cachedAutoLinkMatches(forParagraphText: paragraph, types: types)
         return relative.map { (NSRange(location: $0.range.location + scan.location, length: $0.range.length), $0.url) }
     }
 

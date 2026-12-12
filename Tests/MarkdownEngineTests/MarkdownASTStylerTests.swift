@@ -315,6 +315,37 @@ struct MarkdownASTStylerTests {
         #expect(linkURL(in: webOnly, at: email.location) == URL(string: "mailto:chris@example.com"))
     }
 
+    @Test("detected flight numbers and shipment tracking numbers link to flight status and carrier tracking pages")
+    func detectedFlightNumbersAndShipmentTrackingNumbersAreLinks() async throws {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        let text = "Landing on UA 123 tonight, and package 1Z999AA10123456784 ships Monday."
+        let ns = text as NSString
+        let flight = ns.range(of: "UA 123")
+        let tracking = ns.range(of: "1Z999AA10123456784")
+        var config = MarkdownEditorConfiguration.default
+        config.link.detectedLinkTypes = .all
+        let provisional = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, configuration: config)
+        #expect(linkURL(in: provisional, at: flight.location) == nil)
+        await MarkdownASTStyler.refineAutoLinkMatches(forParagraphText: text, types: .all)
+        let attrs = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, configuration: config)
+        let link = MarkdownEditorTheme.default.link
+        for position in flight.location..<NSMaxRange(flight) {
+            #expect(linkURL(in: attrs, at: position) == URL(string: "https://www.flightaware.com/live/flight/UA123"))
+            #expect(color(in: attrs, at: position) == link)
+        }
+        let trackingURL = try #require(linkURL(in: attrs, at: tracking.location))
+        #expect(trackingURL.host == "trackingshipment.apple.com")
+        #expect(URLComponents(url: trackingURL, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "TrackingNumber", value: "1Z999AA10123456784")) == true)
+        for position in tracking.location..<NSMaxRange(tracking) {
+            #expect(linkURL(in: attrs, at: position) == trackingURL)
+        }
+        #expect(linkURL(in: attrs, at: flight.location - 2) == nil)
+        #expect(linkURL(in: attrs, at: NSMaxRange(tracking) + 1) == nil)
+        let withoutFlightsOrTracking = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, configuration: .default)
+        #expect(linkURL(in: withoutFlightsOrTracking, at: flight.location) == nil)
+        #expect(linkURL(in: withoutFlightsOrTracking, at: tracking.location) == nil)
+    }
+
     private func linkURL(in attrs: [StyledRange], at pos: Int) -> URL? {
         var result: URL?
         for (range, a) in attrs where NSLocationInRange(pos, range) {

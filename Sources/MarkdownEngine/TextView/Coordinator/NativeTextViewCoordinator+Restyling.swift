@@ -546,6 +546,14 @@ extension NativeTextViewCoordinator {
         textView.setSelectedRange(clampedCaret)
     }
 
+    @objc func handleAutoLinkRefinement(_ notification: Notification) {
+        guard let textView, !configuration.rawSourceMode, !isRebuildingDocument,
+              let paragraph = notification.userInfo?[MarkdownASTStyler.refinedParagraphUserInfoKey] as? String else { return }
+        let paragraphs = MarkdownASTStyler.ranges(ofParagraph: paragraph, in: textView.string as NSString)
+        guard !paragraphs.isEmpty else { return }
+        restyleParagraphs(paragraphs, in: textView)
+    }
+
     func isStylingSuppressed(_ textView: NSTextView) -> Bool {
         !textView.isEditable || textView.window?.firstResponder !== textView
     }
