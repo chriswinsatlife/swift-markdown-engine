@@ -193,9 +193,6 @@ enum MarkdownASTStyler {
         try? NSRegularExpression(pattern: pattern, options: anchored ? [.anchorsMatchLines] : [])
     }
 
-    // Built once, reused: rebuilding these on every restyle cost 43ms (detector)
-    // + 78ms (6 regexes) on a 346k note with hits=0 (ENG-8g1b/c).
-    private static let autoLinkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     private static let incompleteLinkPatterns: [NSRegularExpression] =
         [#"\[\]"#, #"\[\[\]\]"#, #"\[[^\]\r\n]*$"#, #"\[[^\]\r\n]+\](?!\()"#,
          #"\[[^\]\r\n]+\]\([^)\r\n]*$"#, #"\[[^\]\r\n]+\]\(\)"#].compactMap { regex($0, false) }
@@ -665,13 +662,61 @@ enum MarkdownASTStyler {
     }
 
     private static func styleAutoLinks(ctx: Ctx, codeRanges: [NSRange], linkRanges: [NSRange], into attrs: inout [StyledRange]) {
-        guard let detector = autoLinkDetector else { return }
+        let types = ctx.config.link.detectedLinkTypes
+        guard let detector = autoLinkDetector(for: types) else { return }
         for scan in ctx.scanRanges {
-            for (range, url) in autoLinkMatches(in: ctx, scan: scan, detector: detector)
+            for (range, url) in autoLinkMatches(in: ctx, scan: scan, types: types, detector: detector)
             where !isInCode(range, codeRanges) && !isInCode(range, linkRanges) {
-                attrs.append((range, [.link: url]))
+                attrs.append((range, [
+                    .link: url,
+                    .spellingState: 0,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .foregroundColor: ctx.theme.link,
+                ]))
             }
         }
+    }
+
+    private static let autoLinkDetectorLock = NSLock()
+    private static var autoLinkDetectors: [DetectedLinkTypes: NSDataDetector] = [:]
+
+    static func autoLinkDetector(for types: DetectedLinkTypes) -> NSDataDetector? {
+        guard !types.isEmpty else { return nil }
+        return autoLinkDetectorLock.withLock {
+            if let detector = autoLinkDetectors[types] { return detector }
+            let detector = try? NSDataDetector(types: types.checkingTypes.rawValue)
+            autoLinkDetectors[types] = detector
+            return detector
+        }
+    }
+
+    static func detectedLinkURL(for match: NSTextCheckingResult, in text: NSString) -> URL? {
+        switch match.resultType {
+        case .link:
+            return match.url
+        case .phoneNumber:
+            return match.phoneNumber.flatMap(telephoneURL(forPhoneNumber:))
+        case .address:
+            return mapsURL(forPostalAddress: text.substring(with: match.range))
+        default:
+            return nil
+        }
+    }
+
+    static func telephoneURL(forPhoneNumber phoneNumber: String) -> URL? {
+        let dialable = String(phoneNumber.filter { $0.isASCII && ($0.isNumber || "+*#,;".contains($0)) })
+        guard dialable.contains(where: \.isNumber) else { return nil }
+        return URL(string: "tel:\(dialable)")
+    }
+
+    static func mapsURL(forPostalAddress address: String) -> URL? {
+        let query = address.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !query.isEmpty else { return nil }
+        var components = URLComponents()
+        components.scheme = "maps"
+        components.host = ""
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+        return components.url
     }
 
     private final class AutoLinkMatches {
@@ -698,24 +743,26 @@ enum MarkdownASTStyler {
 
     private static var autoLinkPreparation: AutoLinkPreparation?
 
-    private static func detectAutoLinks(in text: String, range: NSRange, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+    static func detectAutoLinks(in text: String, range: NSRange, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+        let ns = text as NSString
         var found: [(range: NSRange, url: URL)] = []
         detector.enumerateMatches(in: text, range: range) { match, _, _ in
-            guard let match, let url = match.url else { return }
+            guard let match, let url = detectedLinkURL(for: match, in: ns) else { return }
             found.append((match.range, url))
         }
         return found
     }
 
-    private static func cachedAutoLinkMatches(forParagraphText key: NSString, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+    private static func cachedAutoLinkMatches(forParagraphText paragraph: NSString, types: DetectedLinkTypes, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+        let key = "\(types.rawValue)|\(paragraph)" as NSString
         if let cached = autoLinkCache.object(forKey: key) { return cached.matches }
-        let matches = detectAutoLinks(in: key as String, range: NSRange(location: 0, length: key.length), detector: detector)
+        let matches = detectAutoLinks(in: paragraph as String, range: NSRange(location: 0, length: paragraph.length), detector: detector)
         autoLinkCache.setObject(AutoLinkMatches(matches), forKey: key)
         return matches
     }
 
-    static func prepareAutoLinkMatches(in text: String) {
-        guard let detector = autoLinkDetector else { return }
+    static func prepareAutoLinkMatches(in text: String, types: DetectedLinkTypes) {
+        guard let detector = autoLinkDetector(for: types) else { return }
         autoLinkPreparation?.cancel()
         let document = NSString(string: text)
         let preparation = AutoLinkPreparation()
@@ -725,19 +772,19 @@ enum MarkdownASTStyler {
             while location < document.length, !preparation.isCancelled {
                 let paragraph = document.paragraphRange(for: NSRange(location: location, length: 0))
                 if paragraph.length <= autoLinkCacheMaximumScanLength {
-                    _ = cachedAutoLinkMatches(forParagraphText: document.substring(with: paragraph) as NSString, detector: detector)
+                    _ = cachedAutoLinkMatches(forParagraphText: document.substring(with: paragraph) as NSString, types: types, detector: detector)
                 }
                 location = NSMaxRange(paragraph)
             }
         }
     }
 
-    private static func autoLinkMatches(in ctx: Ctx, scan: NSRange, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
+    private static func autoLinkMatches(in ctx: Ctx, scan: NSRange, types: DetectedLinkTypes, detector: NSDataDetector) -> [(range: NSRange, url: URL)] {
         guard scan.length > 0, scan.length <= autoLinkCacheMaximumScanLength else {
             return detectAutoLinks(in: ctx.text, range: scan, detector: detector)
         }
-        let key = ctx.ns.substring(with: scan) as NSString
-        let relative = cachedAutoLinkMatches(forParagraphText: key, detector: detector)
+        let paragraph = ctx.ns.substring(with: scan) as NSString
+        let relative = cachedAutoLinkMatches(forParagraphText: paragraph, types: types, detector: detector)
         return relative.map { (NSRange(location: $0.range.location + scan.location, length: $0.range.length), $0.url) }
     }
 
@@ -1429,7 +1476,7 @@ enum MarkdownASTStyler {
         attrs.append((range, [.spellingState: 0]))
         var urlString = destination ?? ctx.ns.substring(with: urlRange)
         if !urlString.contains("://"), !urlString.hasPrefix("mailto:"), !urlString.hasPrefix("tel:") { urlString = "https://\(urlString)" }
-        let isActive = ctx.isActive(range)
+        let isActive = !markers.isEmpty && ctx.isActive(range)
         if !ctx.config.link.mutesRevealedLink {
             if let url = URL(string: urlString), url.host?.isEmpty == false || url.scheme == "mailto" || url.scheme == "tel" {
                 if isActive {

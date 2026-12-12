@@ -675,15 +675,38 @@ public struct LinkStyle: Sendable {
     public var incompleteLinkAlpha: CGFloat
     public var mutesRevealedLink: Bool
     public var colorsIncompleteLink: Bool
+    public var detectedLinkTypes: DetectedLinkTypes
 
-    public init(activeLinkAlpha: CGFloat = 0.55, incompleteLinkAlpha: CGFloat = 0.7, mutesRevealedLink: Bool = true, colorsIncompleteLink: Bool = true) {
+    public init(activeLinkAlpha: CGFloat = 0.55, incompleteLinkAlpha: CGFloat = 0.7, mutesRevealedLink: Bool = true, colorsIncompleteLink: Bool = true, detectedLinkTypes: DetectedLinkTypes = .webAddressesAndEmailAddresses) {
         self.activeLinkAlpha = activeLinkAlpha
         self.incompleteLinkAlpha = incompleteLinkAlpha
         self.mutesRevealedLink = mutesRevealedLink
         self.colorsIncompleteLink = colorsIncompleteLink
+        self.detectedLinkTypes = detectedLinkTypes
     }
 
     public static let `default` = LinkStyle()
+}
+
+public struct DetectedLinkTypes: OptionSet, Hashable, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    public static let webAddressesAndEmailAddresses = DetectedLinkTypes(rawValue: 1 << 0)
+    public static let phoneNumbers = DetectedLinkTypes(rawValue: 1 << 1)
+    public static let postalAddresses = DetectedLinkTypes(rawValue: 1 << 2)
+    public static let all: DetectedLinkTypes = [.webAddressesAndEmailAddresses, .phoneNumbers, .postalAddresses]
+
+    var checkingTypes: NSTextCheckingResult.CheckingType {
+        var types: NSTextCheckingResult.CheckingType = []
+        if contains(.webAddressesAndEmailAddresses) { types.insert(.link) }
+        if contains(.phoneNumbers) { types.insert(.phoneNumber) }
+        if contains(.postalAddresses) { types.insert(.address) }
+        return types
+    }
 }
 
 // MARK: - Paragraphs

@@ -266,6 +266,63 @@ struct MarkdownASTStylerTests {
         for position in 0..<mail.utf16.count { #expect(color(in: mailStyle, at: position) == link) }
     }
 
+    @Test("a bare web address is a link colored link at every caret position, including the caret at its end")
+    func bareWebAddressIsLinkAtEveryCaretPosition() {
+        let text = "https://docs.google.com/spreadsheets/d/1DRxmF3SVm2wcKaZ2sHfpJ2qKYRyExnTszRrE_2_3Zsc/edit?gid=0#gid=0"
+        let expected = URL(string: "https://docs.google.com/spreadsheets/d/1DRxmF3SVm2wcKaZ2sHfpJ2qKYRyExnTszRrE_2_3Zsc/edit?gid=0#gid=0")
+        let link = MarkdownEditorTheme.default.link
+        for mutesRevealedLink in [true, false] {
+            var config = MarkdownEditorConfiguration.default
+            config.link.mutesRevealedLink = mutesRevealedLink
+            for caret in [-1, 0, 40, 100] {
+                let attrs = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, caretLocation: caret, configuration: config)
+                for position in 0..<100 {
+                    #expect(linkURL(in: attrs, at: position) == expected)
+                    #expect(color(in: attrs, at: position) == link)
+                }
+            }
+        }
+    }
+
+    @Test("detected phone numbers, postal addresses, and email addresses link to tel, maps, and mailto addresses")
+    func detectedPhoneNumbersPostalAddressesAndEmailAddressesAreLinks() {
+        let text = "Call +1 (415) 555-0132 today.\nOffice: 1 Infinite Loop, Cupertino, CA 95014\nWrite chris@example.com"
+        let ns = text as NSString
+        let phone = ns.range(of: "+1 (415) 555-0132")
+        let address = ns.range(of: "1 Infinite Loop, Cupertino, CA 95014")
+        let email = ns.range(of: "chris@example.com")
+        var config = MarkdownEditorConfiguration.default
+        config.link.mutesRevealedLink = false
+        config.link.detectedLinkTypes = .all
+        let attrs = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, caretLocation: NSMaxRange(phone), configuration: config)
+        let link = MarkdownEditorTheme.default.link
+        for position in phone.location..<NSMaxRange(phone) {
+            #expect(linkURL(in: attrs, at: position) == URL(string: "tel:+14155550132"))
+            #expect(color(in: attrs, at: position) == link)
+        }
+        for position in address.location..<NSMaxRange(address) {
+            #expect(linkURL(in: attrs, at: position) == URL(string: "maps://?q=1%20Infinite%20Loop,%20Cupertino,%20CA%2095014"))
+            #expect(color(in: attrs, at: position) == link)
+        }
+        for position in email.location..<NSMaxRange(email) {
+            #expect(linkURL(in: attrs, at: position) == URL(string: "mailto:chris@example.com"))
+        }
+        #expect(linkURL(in: attrs, at: phone.location - 2) == nil)
+        #expect(linkURL(in: attrs, at: NSMaxRange(phone) + 1) == nil)
+        let webOnly = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, configuration: .default)
+        #expect(linkURL(in: webOnly, at: phone.location) == nil)
+        #expect(linkURL(in: webOnly, at: address.location) == nil)
+        #expect(linkURL(in: webOnly, at: email.location) == URL(string: "mailto:chris@example.com"))
+    }
+
+    private func linkURL(in attrs: [StyledRange], at pos: Int) -> URL? {
+        var result: URL?
+        for (range, a) in attrs where NSLocationInRange(pos, range) {
+            if let url = a[.link] as? URL { result = url }
+        }
+        return result
+    }
+
     @Test("an incomplete link keeps the body color when incomplete links are not colored")
     func uncoloredIncompleteLinkKeepsBodyColor() {
         var config = MarkdownEditorConfiguration.default
