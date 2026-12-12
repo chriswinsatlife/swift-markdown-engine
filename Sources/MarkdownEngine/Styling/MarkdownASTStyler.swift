@@ -93,7 +93,7 @@ enum MarkdownASTStyler {
         let checkboxRanges = collectCheckboxRanges(in: blocks)
         let linkRanges = collectLinkRanges(in: blocks)
         styleAutoLinks(ctx: ctx, codeRanges: codeRanges, linkRanges: linkRanges, into: &attrs)
-        styleIncompleteLinkBrackets(ctx: ctx, codeRanges: codeRanges, checkboxRanges: checkboxRanges, into: &attrs)
+        if ctx.config.link.colorsIncompleteLink { styleIncompleteLinkBrackets(ctx: ctx, codeRanges: codeRanges, checkboxRanges: checkboxRanges, into: &attrs) }
         return attrs
     }
 
@@ -1430,6 +1430,17 @@ enum MarkdownASTStyler {
         var urlString = destination ?? ctx.ns.substring(with: urlRange)
         if !urlString.contains("://"), !urlString.hasPrefix("mailto:"), !urlString.hasPrefix("tel:") { urlString = "https://\(urlString)" }
         let isActive = ctx.isActive(range)
+        if !ctx.config.link.mutesRevealedLink {
+            if let url = URL(string: urlString), url.host?.isEmpty == false || url.scheme == "mailto" || url.scheme == "tel" {
+                if isActive {
+                    attrs.append((range, [.foregroundColor: ctx.theme.link]))
+                } else {
+                    attrs.append((textRange, [.link: url, .underlineStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: ctx.theme.link]))
+                }
+            }
+            styleInlines(children, font: font, ctx: ctx, into: &attrs)
+            return
+        }
         if let url = URL(string: urlString) {
             if isActive {
                 attrs.append((textRange, [

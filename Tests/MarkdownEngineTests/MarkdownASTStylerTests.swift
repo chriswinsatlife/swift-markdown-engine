@@ -246,6 +246,37 @@ struct MarkdownASTStylerTests {
         #expect(color(in: attrs, at: 5) != muted)    // the label keeps the link ink
     }
 
+    @Test("an unmuted revealed link is link colored from its opening bracket to its closing parenthesis")
+    func unmutedActiveLinkIsLinkColored() {
+        var config = MarkdownEditorConfiguration.default
+        config.link.mutesRevealedLink = false
+        let text = "see [Nodes](nodes.app) now"
+        let link = MarkdownEditorTheme.default.link
+        let caretStyles = [5, 13, 22].map { MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, caretLocation: $0, configuration: config) }
+        let selectionStyle = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, caretLocation: 22, selection: NSRange(location: 4, length: 18), configuration: config)
+        for attrs in caretStyles + [selectionStyle] {
+            for position in 4..<22 { #expect(color(in: attrs, at: position) == link) }
+            #expect(color(in: attrs, at: 3) != link)
+            #expect(color(in: attrs, at: 23) != link)
+        }
+        let inactive = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, configuration: config)
+        for position in 5..<10 { #expect(color(in: inactive, at: position) == link) }
+        let mail = "[a@b.com](mailto:a@b.com)"
+        let mailStyle = MarkdownASTStyler.styleAttributes(text: mail, fontName: fontName, fontSize: base, caretLocation: 12, configuration: config)
+        for position in 0..<mail.utf16.count { #expect(color(in: mailStyle, at: position) == link) }
+    }
+
+    @Test("an incomplete link keeps the body color when incomplete links are not colored")
+    func uncoloredIncompleteLinkKeepsBodyColor() {
+        var config = MarkdownEditorConfiguration.default
+        config.link.mutesRevealedLink = false
+        config.link.colorsIncompleteLink = false
+        for text in ["[The Link](https://", "[The Link](", "[The Link]", "[The Link", "[The Link]()", "[The Link](https://)"] {
+            let attrs = MarkdownASTStyler.styleAttributes(text: text, fontName: fontName, fontSize: base, caretLocation: text.utf16.count, configuration: config)
+            for position in 0..<text.utf16.count { #expect(color(in: attrs, at: position) == nil) }
+        }
+    }
+
     /// Effective color at `pos`: the last styled range covering it that sets `.foregroundColor`.
     private func color(in attrs: [StyledRange], at pos: Int) -> NSColor? {
         var result: NSColor?

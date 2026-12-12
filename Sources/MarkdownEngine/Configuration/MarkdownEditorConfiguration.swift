@@ -673,10 +673,14 @@ public struct LinkStyle: Sendable {
     /// Foreground alpha applied to "incomplete" link content (e.g. `[text]`
     /// without a target).
     public var incompleteLinkAlpha: CGFloat
+    public var mutesRevealedLink: Bool
+    public var colorsIncompleteLink: Bool
 
-    public init(activeLinkAlpha: CGFloat = 0.55, incompleteLinkAlpha: CGFloat = 0.7) {
+    public init(activeLinkAlpha: CGFloat = 0.55, incompleteLinkAlpha: CGFloat = 0.7, mutesRevealedLink: Bool = true, colorsIncompleteLink: Bool = true) {
         self.activeLinkAlpha = activeLinkAlpha
         self.incompleteLinkAlpha = incompleteLinkAlpha
+        self.mutesRevealedLink = mutesRevealedLink
+        self.colorsIncompleteLink = colorsIncompleteLink
     }
 
     public static let `default` = LinkStyle()
