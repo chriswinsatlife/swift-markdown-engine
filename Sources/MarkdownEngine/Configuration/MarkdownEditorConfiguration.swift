@@ -676,13 +676,15 @@ public struct LinkStyle: Sendable {
     public var mutesRevealedLink: Bool
     public var colorsIncompleteLink: Bool
     public var detectedLinkTypes: DetectedLinkTypes
+    public var drawsLinksInThemeColor: Bool
 
-    public init(activeLinkAlpha: CGFloat = 0.55, incompleteLinkAlpha: CGFloat = 0.7, mutesRevealedLink: Bool = true, colorsIncompleteLink: Bool = true, detectedLinkTypes: DetectedLinkTypes = .webAddressesAndEmailAddresses) {
+    public init(activeLinkAlpha: CGFloat = 0.55, incompleteLinkAlpha: CGFloat = 0.7, mutesRevealedLink: Bool = true, colorsIncompleteLink: Bool = true, detectedLinkTypes: DetectedLinkTypes = .webAddressesAndEmailAddresses, drawsLinksInThemeColor: Bool = false) {
         self.activeLinkAlpha = activeLinkAlpha
         self.incompleteLinkAlpha = incompleteLinkAlpha
         self.mutesRevealedLink = mutesRevealedLink
         self.colorsIncompleteLink = colorsIncompleteLink
         self.detectedLinkTypes = detectedLinkTypes
+        self.drawsLinksInThemeColor = drawsLinksInThemeColor
     }
 
     public static let `default` = LinkStyle()

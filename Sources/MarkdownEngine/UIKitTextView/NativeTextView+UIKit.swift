@@ -2,7 +2,13 @@
 import UIKit
 
 public final class NativeTextView: UITextView {
-    var configuration: MarkdownEditorConfiguration = .default
+    var configuration: MarkdownEditorConfiguration = .default {
+        didSet {
+            if configuration.link.drawsLinksInThemeColor {
+                linkTextAttributes = [.foregroundColor: configuration.theme.link, .underlineStyle: NSUnderlineStyle.single.rawValue]
+            }
+        }
+    }
     var baseFont: UIFont = .systemFont(ofSize: UIFont.systemFontSize)
     var layoutBridge: LayoutBridge?
     var writingToolsHiddenRemainder: NSTextRange? { nil }

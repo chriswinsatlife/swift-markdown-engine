@@ -45,6 +45,9 @@ final class NativeTextView: NSTextView {
             overscrollPercent = configuration.overscroll.percent
             maxOverscrollPoints = configuration.overscroll.maxPoints
             minOverscrollPoints = configuration.overscroll.minPoints
+            if configuration.link.drawsLinksInThemeColor {
+                linkTextAttributes = [.foregroundColor: configuration.theme.link, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
+            }
         }
     }
     var overscrollPercent: CGFloat = MarkdownEditorConfiguration.default.overscroll.percent

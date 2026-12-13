@@ -128,6 +128,9 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
             // it from the configuration on every keystroke would rebuild the
             // delimiter arrays + fingerprint string each time.
             cachedExtensionRegistry = configuration.extensionRegistry
+            if configuration.link.drawsLinksInThemeColor {
+                textView?.linkTextAttributes = [.foregroundColor: configuration.theme.link, .underlineStyle: NSUnderlineStyle.single.rawValue, .cursor: NSCursor.pointingHand]
+            }
         }
     }
     /// Memoized `configuration.extensionRegistry` (see didSet).
